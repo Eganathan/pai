@@ -16,6 +16,9 @@ h1{margin:0;font-size:28px}
 form{display:flex;gap:8px;flex-wrap:wrap}
 input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
 input{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
+nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
+#cname{flex:1 1 140px}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{margin-bottom:12px}
+pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
 #name{flex:1 1 180px}#value{flex:3 1 260px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
 button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
@@ -35,15 +38,31 @@ button.bad{color:var(--bad)}
 <main>
 <h1>pai</h1>
 <p id="path"></p>
+<nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Commands</button><button type="button" data-tab="ports">Ports</button></nav>
+<p id="msg" role="status"></p>
+<section id="vars">
 <form class="card" id="form" autocomplete="off">
 <input id="name" placeholder="NAME" aria-label="Name" required spellcheck="false" autocapitalize="off">
 <input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
 <button type="button" id="peek">Show</button>
 <button class="main" id="save">Add</button>
 </form>
-<p id="msg" role="status"></p>
 <input id="filter" placeholder="Filter by name" aria-label="Filter by name">
 <div class="card" id="list"></div>
+</section>
+<section id="cmds" hidden>
+<form class="card" id="cform" autocomplete="off">
+<input id="cname" placeholder="name" aria-label="Command name" required spellcheck="false" autocapitalize="off">
+<input id="cline" placeholder="command, e.g. npm run dev" aria-label="Command" required spellcheck="false" autocapitalize="off">
+<input id="cdir" placeholder="folder (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
+<button class="main">Save</button>
+</form>
+<div class="card" id="clist"></div>
+</section>
+<section id="ports" hidden>
+<div class="bar"><button type="button" id="refresh">Refresh</button></div>
+<div class="card" id="plist"></div>
+</section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -141,7 +160,87 @@ $('peek').onclick = () => {
 };
 $('name').oninput = sync;
 $('filter').oninput = render;
+const post = (url, body) => api('POST', url, body);
+const q = n => '?name=' + encodeURIComponent(n);
+const opened = new Set();
+
+async function commands() {
+  const {commands: all} = await api('GET', '/api/commands');
+  const boxes = [];
+  $('clist').replaceChildren(...all.map(c => {
+    const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
+    who.append(el('div', 'n', c.name + (c.running ? ' · running' : c.status ? ' · ' + c.status : '')),
+      el('div', 'v', c.command + (c.dir ? '  in ' + c.dir : '')));
+    acts.append(
+      c.running
+        ? button('Stop', async () => { await post('/api/command/stop' + q(c.name)); await commands(); }, 'bad')
+        : button('Run', async () => { opened.add(c.name); await post('/api/command/run' + q(c.name)); say('Started ' + c.name); await commands(); }, 'main'),
+      button('Output', async () => { opened.has(c.name) ? opened.delete(c.name) : opened.add(c.name); await commands(); }),
+      button('Edit', () => { $('cname').value = c.name; $('cline').value = c.command; $('cdir').value = c.dir; scrollTo(0, 0); }),
+      button('Delete', async () => {
+        if (!confirm('Delete the command ' + c.name + '?')) return;
+        await api('DELETE', '/api/command' + q(c.name));
+        await commands();
+      }, 'bad'));
+    row.append(who, acts);
+    if (opened.has(c.name)) {
+      const pre = el('pre', '', c.output || 'No output yet.');
+      row.append(pre);
+      boxes.push(pre);
+    }
+    return row;
+  }));
+  boxes.forEach(p => p.scrollTop = p.scrollHeight);
+  if (!all.length) $('clist').textContent = 'Save a command above, then run it with one click.';
+  clearTimeout(commands.timer);
+  if (tab === 'cmds' && all.some(c => c.running)) commands.timer = setTimeout(() => commands().catch(fail), 1500);
+}
+
+async function ports() {
+  const {ports: all, self} = await api('GET', '/api/ports');
+  $('plist').replaceChildren(...all.map(p => {
+    const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
+    who.append(el('div', 'n', p.port + '  ' + (p.name || 'another user\u2019s process') + (p.pid === self ? ' (this page)' : '')),
+      el('div', 'v', [p.pid && 'pid ' + p.pid, p.age && 'up ' + p.age, p.dir].filter(Boolean).join('  \u00b7  ')),
+      el('div', 'v', p.command.slice(0, 160)));
+    acts.append(button('Open', () => window.open('http://' + location.hostname + ':' + p.port, '_blank', 'noopener')));
+    const stop = force => async () => {
+      if (!confirm((force ? 'Force stop ' : 'Stop ') + p.name + ' (pid ' + p.pid + ') on port ' + p.port + '?')) return;
+      await post('/api/ports/stop', {port: p.port, pid: p.pid, force});
+      say('Asked ' + p.name + ' to stop');
+      setTimeout(() => ports().catch(fail), 700);
+    };
+    if (p.pid && p.pid !== self && !p.system) acts.append(button('Stop', stop(false), 'bad'), button('Force', stop(true), 'bad'));
+    row.append(who, acts);
+    return row;
+  }));
+  if (!all.length) $('plist').textContent = 'Nothing is listening.';
+}
+
+let tab;
+function show(name) {
+  tab = name;
+  for (const s of document.querySelectorAll('section')) s.hidden = s.id !== name;
+  for (const b of document.querySelectorAll('nav button')) b.className = b.dataset.tab === name ? 'on' : '';
+  say('');
+  if (name === 'cmds') commands().catch(fail);
+  if (name === 'ports') ports().catch(fail);
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
+$('refresh').onclick = () => ports().catch(fail);
+$('cform').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('cname').value.trim();
+  try {
+    await api('PUT', '/api/command', {name, command: $('cline').value, dir: $('cdir').value.trim()});
+    $('cform').reset();
+    await commands();
+    say('Saved ' + name);
+  } catch (err) { fail(err); }
+};
+
 onhashchange = () => location.reload();
+show('vars');
 load().catch(fail);
 </script>
 </body>

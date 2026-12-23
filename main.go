@@ -14,7 +14,9 @@ import (
 // version is set by scripts/build.sh.
 var version = "dev"
 
-const usage = `pai keeps your environment variables in one file.
+const usage = `pai: the developer's bag.
+
+Variables, kept in one file:
 
   pai set NAME          add or update; asks for the value (hidden)
   pai ls                list names (never values)
@@ -23,7 +25,17 @@ const usage = `pai keeps your environment variables in one file.
   pai run -- COMMAND    run a command with the variables set
   eval "$(pai export)"  load them into this shell
   pai import FILE       copy variables in from a .env file
-  pai ui                edit them in the browser
+
+Saved commands:
+  pai cmd add NAME -- COMMAND   save one (runs in this folder, or --dir)
+  pai cmd ls | rm NAME
+  pai do NAME [ARGS]            run it
+
+Ports:
+  pai ports                     what is listening, and from which folder
+  pai ports stop PORT [--force]
+
+  pai ui                all of it in the browser
   pai version           which build this is
   pai path              where the file is (PAI_FILE overrides it)
 `
@@ -93,7 +105,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		for _, n := range sortedNames(vars) {
+		for _, n := range sortedKeys(vars) {
 			fmt.Printf("export %s=%s\n", n, shellQuote(vars[n]))
 		}
 	case cmd == "import" && len(rest) == 1:
@@ -106,7 +118,13 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "imported %d (%s); skipped %d other lines\n",
-			len(vars), strings.Join(sortedNames(vars), ", "), skipped)
+			len(vars), strings.Join(sortedKeys(vars), ", "), skipped)
+	case cmd == "cmd":
+		return cmdCommand(s, rest)
+	case cmd == "do":
+		return cmdDo(s, rest)
+	case cmd == "ports":
+		return cmdPorts(rest)
 	case cmd == "ui":
 		return serveUI(s, rest)
 	case cmd == "version" || cmd == "--version":
@@ -127,19 +145,9 @@ func shellQuote(v string) string {
 
 // runWith replaces this process with the command; pai's values win.
 func runWith(s Store, argv []string) error {
-	vars, err := s.All()
+	env, err := s.environ()
 	if err != nil {
 		return err
-	}
-	var env []string
-	for _, e := range os.Environ() {
-		n, _, _ := strings.Cut(e, "=")
-		if _, ours := vars[n]; !ours {
-			env = append(env, e)
-		}
-	}
-	for n, v := range vars {
-		env = append(env, n+"="+v)
 	}
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {

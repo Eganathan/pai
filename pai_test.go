@@ -70,7 +70,7 @@ func TestImport(t *testing.T) {
 
 func TestUIRefusesStrangers(t *testing.T) {
 	s := Store{filepath.Join(t.TempDir(), "env")}
-	h := handler(s, "tok")
+	h := handler(s, "tok", &jobs{})
 	do := func(method, url, host, token, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
 		r.Host = host
@@ -80,6 +80,9 @@ func TestUIRefusesStrangers(t *testing.T) {
 		return w
 	}
 	ok := "127.0.0.1:4724"
+	if w := do("GET", "/api/names", ok, "tok", ""); !strings.Contains(w.Body.String(), `"names":[]`) {
+		t.Fatal("an empty list must be [], got", w.Body)
+	}
 	if w := do("PUT", "/api/var", ok, "tok", `{"name":"A","value":"secret"}`); w.Code != http.StatusOK {
 		t.Fatal(w.Code, w.Body)
 	}

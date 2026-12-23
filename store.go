@@ -4,10 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -78,16 +79,7 @@ func (s Store) Names() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sortedNames(vars), nil
-}
-
-func sortedNames(vars map[string]string) []string {
-	names := make([]string, 0, len(vars))
-	for n := range vars {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
+	return sortedKeys(vars), nil
 }
 
 func (s Store) Get(name string) (string, error) {
@@ -132,7 +124,7 @@ func (s Store) Set(pairs map[string]string) error {
 				done[n] = true
 			}
 		}
-		for _, n := range sortedNames(pairs) {
+		for _, n := range sortedKeys(pairs) {
 			if !done[n] {
 				out = append(out, n+"="+pairs[n])
 			}
@@ -159,14 +151,13 @@ func (s Store) Delete(name string) error {
 	})
 }
 
-// edit holds a lock, so the CLI and the web page cannot overwrite each other,
-// and replaces the file in one step.
-func (s Store) edit(change func([]string) ([]string, error)) error {
-	dir := filepath.Dir(s.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// locked runs f while holding the lock for path, so the CLI and the web page
+// cannot overwrite each other.
+func locked(path string, f func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(s.Path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -174,28 +165,20 @@ func (s Store) edit(change func([]string) ([]string, error)) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	lines, err := s.lines()
-	if err != nil {
-		return err
+	return f()
+}
+
+// writeAtomic replaces a file in one step, readable only by its owner.
+func writeAtomic(path string, data []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
 	}
-	lines, err = change(lines)
-	if err != nil {
-		return err
-	}
-	target := s.Path
-	if real, err := filepath.EvalSymlinks(s.Path); err == nil {
-		target = real
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".env-*") // created 0600
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".pai-*") // created 0600
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	body := strings.Join(lines, "\n")
-	if body != "" {
-		body += "\n"
-	}
-	if _, err = tmp.WriteString(body); err == nil {
+	if _, err = tmp.Write(data); err == nil {
 		err = tmp.Sync()
 	}
 	if cerr := tmp.Close(); err == nil {
@@ -204,7 +187,29 @@ func (s Store) edit(change func([]string) ([]string, error)) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), target)
+	return os.Rename(tmp.Name(), path)
+}
+
+func (s Store) edit(change func([]string) ([]string, error)) error {
+	return locked(s.Path, func() error {
+		lines, err := s.lines()
+		if err != nil {
+			return err
+		}
+		if lines, err = change(lines); err != nil {
+			return err
+		}
+		body := strings.Join(lines, "\n")
+		if body != "" {
+			body += "\n"
+		}
+		return writeAtomic(s.Path, []byte(body))
+	})
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	// Never nil, so an empty list reaches the page as [] and not null.
+	return slices.AppendSeq(make([]string, 0, len(m)), slices.Values(slices.Sorted(maps.Keys(m))))
 }
 
 // parseDotenv reads an ordinary .env or shell file for import: "export " and

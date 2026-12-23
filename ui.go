@@ -11,8 +11,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
+	"syscall"
 )
 
 //go:embed ui.html
@@ -20,7 +23,7 @@ var page []byte
 
 // handler serves the page to anyone on this machine, and the variables only to
 // a caller that has the token from the printed link.
-func handler(s Store, token string) http.Handler {
+func handler(s Store, token string, running *jobs) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -66,6 +69,71 @@ func handler(s Store, token string) http.Handler {
 	})
 	api("DELETE /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		return map[string]bool{"ok": true}, s.Delete(r.URL.Query().Get("name"))
+	})
+
+	name := func(r *http.Request) string { return r.URL.Query().Get("name") }
+	decode := func(w http.ResponseWriter, r *http.Request, v any) error {
+		return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v)
+	}
+	ok := map[string]bool{"ok": true}
+
+	api("GET /api/commands", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		all, err := s.Commands()
+		if err != nil {
+			return nil, err
+		}
+		list := []map[string]any{}
+		for _, n := range sortedKeys(all) {
+			item := map[string]any{"name": n, "command": all[n].Line, "dir": all[n].Dir, "running": false, "status": "", "output": ""}
+			if j := running.get(n); j != nil {
+				item["running"], item["status"], item["output"] = j.state()
+			}
+			list = append(list, item)
+		}
+		return map[string]any{"commands": list}, nil
+	})
+	api("PUT /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+			Command
+		}
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+		return ok, s.SaveCommand(in.Name, in.Command)
+	})
+	api("DELETE /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if j := running.get(name(r)); j != nil {
+			if err := running.stop(name(r)); err != nil {
+				return nil, err
+			}
+		}
+		return ok, s.DeleteCommand(name(r))
+	})
+	api("POST /api/command/run", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return ok, running.start(s, name(r))
+	})
+	api("POST /api/command/stop", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return ok, running.stop(name(r))
+	})
+	api("GET /api/ports", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		found, err := listeners()
+		return map[string]any{"ports": append([]Listener{}, found...), "self": os.Getpid()}, err
+	})
+	api("POST /api/ports/stop", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			Port  int  `json:"port"`
+			PID   int  `json:"pid"`
+			Force bool `json:"force"`
+		}
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+		if in.PID <= 0 {
+			return nil, errors.New("no process given")
+		}
+		_, err := stopPort(in.Port, in.PID, in.Force)
+		return ok, err
 	})
 
 	// A page elsewhere could point its own host name at 127.0.0.1; refuse it.
@@ -118,5 +186,13 @@ func serveUI(s Store, args []string) error {
 		}
 		_ = exec.Command(opener, url).Start()
 	}
-	return http.Serve(ln, handler(s, token))
+	running := &jobs{}
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-quit
+		running.stopAll() // nothing started from the page outlives it
+		os.Exit(0)
+	}()
+	return http.Serve(ln, handler(s, token, running))
 }

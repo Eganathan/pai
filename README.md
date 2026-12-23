@@ -2,7 +2,7 @@
 
 **The developer's bag: everyday tools in one small binary.**
 
-பை (pai) is Tamil for "bag". Today it keeps your environment variables in one file, from a terminal or a browser; ports, commands and scripts come later. No dependencies, macOS and Linux.
+பை (pai) is Tamil for "bag". It keeps your environment variables in one file, from a terminal or a browser; it also shows and stops what is holding your ports, and runs your saved commands. No dependencies, macOS and Linux.
 
 ## Install
 
@@ -25,6 +25,17 @@ pai ui                           # edit in the browser
 ```
 
 On a server, run `pai ui --no-open` there, forward the port with `ssh -L 4724:127.0.0.1:4724 user@server`, and open the printed link.
+
+## Commands and ports
+
+```sh
+pai cmd add web -- npm run dev   # saved with this folder
+pai do web                       # run it from anywhere
+pai ports                        # what is listening, and from which folder
+pai ports stop 3000              # add --force if it will not go
+```
+
+`pai ui` has a button for each: save a command once, then Run, Stop and read its output. Commands started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
 
 ## The file
 

@@ -1,0 +1,229 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Command is a shell line saved under a name, run in Dir with pai's variables.
+type Command struct {
+	Line string `json:"command"`
+	Dir  string `json:"dir"`
+}
+
+var commandRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+
+// The saved commands sit beside the variables.
+func (s Store) commandsPath() string { return filepath.Join(filepath.Dir(s.Path), "commands.json") }
+
+func (s Store) Commands() (map[string]Command, error) {
+	all := map[string]Command{}
+	data, err := os.ReadFile(s.commandsPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return all, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &all); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.commandsPath(), err)
+	}
+	return all, nil
+}
+
+func (s Store) editCommands(change func(map[string]Command) error) error {
+	return locked(s.commandsPath(), func() error {
+		all, err := s.Commands()
+		if err != nil {
+			return err
+		}
+		if err := change(all); err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(all, "", "  ")
+		if err != nil {
+			return err
+		}
+		return writeAtomic(s.commandsPath(), append(data, '\n'))
+	})
+}
+
+func (s Store) SaveCommand(name string, c Command) error {
+	if !commandRe.MatchString(name) {
+		return fmt.Errorf("%q is not a command name (letters, digits, - _ . :)", name)
+	}
+	if strings.TrimSpace(c.Line) == "" {
+		return errors.New("the command is empty")
+	}
+	if c.Dir != "" {
+		if info, err := os.Stat(c.Dir); err != nil || !info.IsDir() {
+			return fmt.Errorf("%s is not a folder", c.Dir)
+		}
+	}
+	return s.editCommands(func(all map[string]Command) error {
+		all[name] = c
+		return nil
+	})
+}
+
+func (s Store) DeleteCommand(name string) error {
+	return s.editCommands(func(all map[string]Command) error {
+		if _, ok := all[name]; !ok {
+			return fmt.Errorf("%s: %w", name, errNotFound)
+		}
+		delete(all, name)
+		return nil
+	})
+}
+
+func (s Store) Command(name string) (Command, error) {
+	all, err := s.Commands()
+	if err != nil {
+		return Command{}, err
+	}
+	c, ok := all[name]
+	if !ok {
+		return c, fmt.Errorf("%s: %w", name, errNotFound)
+	}
+	return c, nil
+}
+
+// environ is the current environment with pai's variables on top.
+func (s Store) environ() ([]string, error) {
+	vars, err := s.All()
+	if err != nil {
+		return nil, err
+	}
+	var env []string
+	for _, e := range os.Environ() {
+		n, _, _ := strings.Cut(e, "=")
+		if _, ours := vars[n]; !ours {
+			env = append(env, e)
+		}
+	}
+	for n, v := range vars {
+		env = append(env, n+"="+v)
+	}
+	return env, nil
+}
+
+const keepOutput = 64 << 10
+
+// job is one run started from the page; it keeps the end of its output.
+type job struct {
+	mu      sync.Mutex
+	out     []byte
+	running bool
+	status  string
+	proc    *exec.Cmd
+	done    chan struct{}
+}
+
+func (j *job) Write(p []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.out = append(j.out, p...)
+	if len(j.out) > keepOutput {
+		j.out = append([]byte(nil), j.out[len(j.out)-keepOutput:]...)
+	}
+	return len(p), nil
+}
+
+func (j *job) state() (running bool, status, output string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.running, j.status, string(j.out)
+}
+
+type jobs struct {
+	mu sync.Mutex
+	m  map[string]*job
+}
+
+func (js *jobs) get(name string) *job {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.m[name]
+}
+
+func (js *jobs) start(s Store, name string) error {
+	c, err := s.Command(name)
+	if err != nil {
+		return err
+	}
+	env, err := s.environ()
+	if err != nil {
+		return err
+	}
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if old := js.m[name]; old != nil {
+		if running, _, _ := old.state(); running {
+			return fmt.Errorf("%s is already running", name)
+		}
+	}
+	j := &job{running: true, done: make(chan struct{})}
+	j.proc = exec.Command("sh", "-c", c.Line)
+	j.proc.Dir, j.proc.Env, j.proc.Stdout, j.proc.Stderr = c.Dir, env, j, j
+	j.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so Stop reaches its children
+	j.proc.WaitDelay = 2 * time.Second
+	if err := j.proc.Start(); err != nil {
+		return err
+	}
+	if js.m == nil {
+		js.m = map[string]*job{}
+	}
+	js.m[name] = j
+	go func() {
+		err := j.proc.Wait()
+		j.mu.Lock()
+		j.running, j.status = false, "finished"
+		if err != nil {
+			j.status = err.Error()
+		}
+		j.mu.Unlock()
+		close(j.done)
+	}()
+	return nil
+}
+
+// stop asks the whole process group to end, and ends it after 3 seconds.
+func (js *jobs) stop(name string) error {
+	j := js.get(name)
+	if j == nil {
+		return fmt.Errorf("%s has not been run: %w", name, errNotFound)
+	}
+	if running, _, _ := j.state(); !running {
+		return nil
+	}
+	syscall.Kill(-j.proc.Process.Pid, syscall.SIGTERM)
+	select {
+	case <-j.done:
+	case <-time.After(3 * time.Second):
+		syscall.Kill(-j.proc.Process.Pid, syscall.SIGKILL)
+		<-j.done
+	}
+	return nil
+}
+
+func (js *jobs) stopAll() {
+	js.mu.Lock()
+	var names []string
+	for n := range js.m {
+		names = append(names, n)
+	}
+	js.mu.Unlock()
+	for _, n := range names {
+		js.stop(n)
+	}
+}
