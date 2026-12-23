@@ -31,6 +31,7 @@ On a server, run `pai ui --no-open` there, forward the port with `ssh -L 4724:12
 ```sh
 pai cmd add web -- npm run dev   # saved with this folder
 pai do web                       # run it from anywhere
+pai cmd add ship -- $'go test ./...\ngo build'   # steps, one per line
 pai ports                        # what is listening, and from which folder
 pai ports stop 3000              # add --force if it will not go
 ```

@@ -65,3 +65,18 @@ func TestPortsSeesOurListenerAndWillNotStopUs(t *testing.T) {
 		t.Fatal("stopped ourselves")
 	}
 }
+
+func TestStepsStopAtTheFirstFailure(t *testing.T) {
+	s := Store{filepath.Join(t.TempDir(), "env")}
+	if err := s.SaveCommand("steps", Command{"echo one\r\nfalse\necho three\n", ""}); err != nil {
+		t.Fatal(err)
+	}
+	js := &jobs{}
+	if err := js.start(s, "steps"); err != nil {
+		t.Fatal(err)
+	}
+	<-js.get("steps").done
+	if _, status, out := js.get("steps").state(); out != "one\n" || status != "exit status 1" {
+		t.Fatalf("%q %q", status, out)
+	}
+}

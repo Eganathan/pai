@@ -14,8 +14,9 @@ h1{margin:0;font-size:28px}
 #path{color:var(--dim);font:12px ui-monospace,monospace;margin:0 0 24px;overflow-wrap:anywhere}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
 form{display:flex;gap:8px;flex-wrap:wrap}
-input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
-input{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
+input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
+input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
+textarea{resize:vertical}#cline+#cdir{align-self:flex-start}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
 #cname{flex:1 1 140px}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{margin-bottom:12px}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
@@ -28,6 +29,7 @@ button.bad{color:var(--bad)}
 .who{flex:1 1 260px;min-width:0}
 .n{font:600 13px ui-monospace,monospace;overflow-wrap:anywhere}
 .v{font:12px ui-monospace,monospace;color:var(--dim);overflow-wrap:anywhere}
+.steps{white-space:pre-wrap}
 .acts{display:flex;gap:6px}
 .acts button{font-size:13px;padding:4px 9px}
 #msg{min-height:1.5em;color:var(--dim)}
@@ -53,7 +55,7 @@ button.bad{color:var(--bad)}
 <section id="cmds" hidden>
 <form class="card" id="cform" autocomplete="off">
 <input id="cname" placeholder="name" aria-label="Command name" required spellcheck="false" autocapitalize="off">
-<input id="cline" placeholder="command, e.g. npm run dev" aria-label="Command" required spellcheck="false" autocapitalize="off">
+<textarea id="cline" rows="3" placeholder="command, e.g. npm run dev (one step per line)" aria-label="Command" required spellcheck="false" autocapitalize="off"></textarea>
 <input id="cdir" placeholder="folder (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
 <button class="main">Save</button>
 </form>
@@ -170,7 +172,7 @@ async function commands() {
   $('clist').replaceChildren(...all.map(c => {
     const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
     who.append(el('div', 'n', c.name + (c.running ? ' · running' : c.status ? ' · ' + c.status : '')),
-      el('div', 'v', c.command + (c.dir ? '  in ' + c.dir : '')));
+      el('div', 'v steps', c.command + (c.dir ? '  in ' + c.dir : '')));
     acts.append(
       c.running
         ? button('Stop', async () => { await post('/api/command/stop' + q(c.name)); await commands(); }, 'bad')

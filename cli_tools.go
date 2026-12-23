@@ -82,7 +82,7 @@ func cmdDo(s Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	line := c.Line
+	line := c.script()
 	if len(args) > 1 {
 		line += ` "$@"`
 	}

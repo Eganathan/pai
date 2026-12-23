@@ -98,6 +98,16 @@ func (s Store) Command(name string) (Command, error) {
 	return c, nil
 }
 
+// script is what the shell runs: with several lines, each is a step and the
+// first one that fails ends the run.
+func (c Command) script() string {
+	line := strings.TrimRight(strings.ReplaceAll(c.Line, "\r\n", "\n"), "\n")
+	if strings.Contains(line, "\n") {
+		return "set -e\n" + line
+	}
+	return line
+}
+
 // environ is the current environment with pai's variables on top.
 func (s Store) environ() ([]string, error) {
 	vars, err := s.All()
@@ -173,7 +183,7 @@ func (js *jobs) start(s Store, name string) error {
 		}
 	}
 	j := &job{running: true, done: make(chan struct{})}
-	j.proc = exec.Command("sh", "-c", c.Line)
+	j.proc = exec.Command("sh", "-c", c.script())
 	j.proc.Dir, j.proc.Env, j.proc.Stdout, j.proc.Stderr = c.Dir, env, j, j
 	j.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so Stop reaches its children
 	j.proc.WaitDelay = 2 * time.Second
