@@ -1,0 +1,196 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+)
+
+// version is set by scripts/build.sh.
+var version = "dev"
+
+const usage = `pai keeps your environment variables in one file.
+
+  pai set NAME          add or update; asks for the value (hidden)
+  pai ls                list names (never values)
+  pai get NAME          print one value
+  pai rm NAME           delete one
+  pai run -- COMMAND    run a command with the variables set
+  eval "$(pai export)"  load them into this shell
+  pai import FILE       copy variables in from a .env file
+  pai ui                edit them in the browser
+  pai version           which build this is
+  pai path              where the file is (PAI_FILE overrides it)
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "pai:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	path, err := defaultPath()
+	if err != nil {
+		return err
+	}
+	s := Store{path}
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	cmd, rest := args[0], args[1:]
+	switch {
+	case cmd == "set" && len(rest) == 1:
+		if !nameRe.MatchString(rest[0]) {
+			return checkPair(rest[0], "")
+		}
+		value, err := readValue(rest[0])
+		if err != nil {
+			return err
+		}
+		if err := s.Set(map[string]string{rest[0]: value}); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "saved", rest[0])
+	case cmd == "set":
+		return fmt.Errorf("usage: pai set NAME (the value is asked for, so it stays out of your shell history)")
+	case cmd == "ls" && len(rest) == 0:
+		names, err := s.Names()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			fmt.Println(n)
+		}
+	case cmd == "get" && len(rest) == 1:
+		v, err := s.Get(rest[0])
+		if err != nil {
+			return err
+		}
+		fmt.Println(v)
+	case cmd == "rm" && len(rest) == 1:
+		if err := s.Delete(rest[0]); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "deleted", rest[0])
+	case cmd == "run":
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 {
+			return fmt.Errorf("usage: pai run -- COMMAND")
+		}
+		return runWith(s, rest)
+	case cmd == "export" && len(rest) == 0:
+		vars, err := s.All()
+		if err != nil {
+			return err
+		}
+		for _, n := range sortedNames(vars) {
+			fmt.Printf("export %s=%s\n", n, shellQuote(vars[n]))
+		}
+	case cmd == "import" && len(rest) == 1:
+		data, err := os.ReadFile(rest[0])
+		if err != nil {
+			return err
+		}
+		vars, skipped := parseDotenv(string(data))
+		if err := s.Set(vars); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "imported %d (%s); skipped %d other lines\n",
+			len(vars), strings.Join(sortedNames(vars), ", "), skipped)
+	case cmd == "ui":
+		return serveUI(s, rest)
+	case cmd == "version" || cmd == "--version":
+		fmt.Println("pai", version)
+	case cmd == "path" && len(rest) == 0:
+		fmt.Println(s.Path)
+	case cmd == "help" || cmd == "-h" || cmd == "--help":
+		fmt.Print(usage)
+	default:
+		return fmt.Errorf("unknown command or wrong arguments; see pai help")
+	}
+	return nil
+}
+
+func shellQuote(v string) string {
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+// runWith replaces this process with the command; pai's values win.
+func runWith(s Store, argv []string) error {
+	vars, err := s.All()
+	if err != nil {
+		return err
+	}
+	var env []string
+	for _, e := range os.Environ() {
+		n, _, _ := strings.Cut(e, "=")
+		if _, ours := vars[n]; !ours {
+			env = append(env, e)
+		}
+	}
+	for n, v := range vars {
+		env = append(env, n+"="+v)
+	}
+	bin, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(bin, argv, env)
+}
+
+func stty(arg string) error {
+	c := exec.Command("stty", arg)
+	c.Stdin = os.Stdin
+	return c.Run()
+}
+
+// readValue asks on a terminal without echo, or takes one line from a pipe.
+func readValue(name string) (string, error) {
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeCharDevice == 0 {
+		data, err := io.ReadAll(os.Stdin)
+		return strings.TrimRight(string(data), "\r\n"), err
+	}
+	fmt.Fprintf(os.Stderr, "Value for %s (hidden): ", name)
+	if err := stty("-echo"); err != nil {
+		return "", fmt.Errorf("cannot hide typing: %w", err)
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		if _, ok := <-stop; ok {
+			stty("echo")
+			os.Exit(130)
+		}
+	}()
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	stty("echo")
+	signal.Stop(stop)
+	close(stop)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	v := strings.TrimRight(line, "\r\n")
+	if v == "" {
+		return "", fmt.Errorf("empty value, nothing saved")
+	}
+	// A terminal cuts a typed line at about 1024 bytes on macOS.
+	if len(v) >= 1023 {
+		return "", fmt.Errorf("too long to paste here; use: pbpaste | pai set %s, or pai ui", name)
+	}
+	return v, nil
+}

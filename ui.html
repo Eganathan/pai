@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pai</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf8f4;--card:#fff;--ink:#1d1b18;--dim:#6d675e;--line:#e4dfd5;--accent:#0f6e5c;--on:#fff;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#141311;--card:#1d1c19;--ink:#ece8e0;--dim:#9d978c;--line:#33302b;--accent:#5cc2ab;--on:#08261f;--bad:#f2b8b5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 16px}
+h1{margin:0;font-size:28px}
+#path{color:var(--dim);font:12px ui-monospace,monospace;margin:0 0 24px;overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+form{display:flex;gap:8px;flex-wrap:wrap}
+input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
+input{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
+#name{flex:1 1 180px}#value{flex:3 1 260px}#filter{width:100%;margin-bottom:12px}
+button{cursor:pointer;background:transparent}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button.bad{color:var(--bad)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.who{flex:1 1 260px;min-width:0}
+.n{font:600 13px ui-monospace,monospace;overflow-wrap:anywhere}
+.v{font:12px ui-monospace,monospace;color:var(--dim);overflow-wrap:anywhere}
+.acts{display:flex;gap:6px}
+.acts button{font-size:13px;padding:4px 9px}
+#msg{min-height:1.5em;color:var(--dim)}
+#msg.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>pai</h1>
+<p id="path"></p>
+<form class="card" id="form" autocomplete="off">
+<input id="name" placeholder="NAME" aria-label="Name" required spellcheck="false" autocapitalize="off">
+<input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
+<button type="button" id="peek">Show</button>
+<button class="main" id="save">Add</button>
+</form>
+<p id="msg" role="status"></p>
+<input id="filter" placeholder="Filter by name" aria-label="Filter by name">
+<div class="card" id="list"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1);
+let names = [];
+
+async function api(method, url, body) {
+  const res = await fetch(url, {method, headers: {'X-Pai-Token': token}, body: body && JSON.stringify(body)});
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error);
+  return out;
+}
+function say(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'bad' : ''; }
+const fail = e => say(e.message, true);
+const value = async n => (await api('GET', '/api/value?name=' + encodeURIComponent(n))).value;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function button(text, onclick, cls) {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.onclick = () => Promise.resolve(onclick(b)).catch(fail);
+  return b;
+}
+async function copy(name) {
+  const text = value(name);
+  // Safari only allows a copy that starts inside the click.
+  if (window.ClipboardItem) {
+    await navigator.clipboard.write([new ClipboardItem({'text/plain': text.then(t => new Blob([t], {type: 'text/plain'}))})]);
+  } else {
+    await navigator.clipboard.writeText(await text);
+  }
+  say('Copied ' + name);
+}
+function render() {
+  const q = $('filter').value.toLowerCase();
+  const shown = names.filter(n => n.toLowerCase().includes(q));
+  $('list').replaceChildren(...shown.map(n => {
+    const row = el('div', 'row'), who = el('div', 'who'), v = el('div', 'v', '••••••••'), acts = el('div', 'acts');
+    who.append(el('div', 'n', n), v);
+    let open = false;
+    acts.append(
+      button('Show', async b => {
+        v.textContent = open ? '••••••••' : await value(n);
+        open = !open;
+        b.textContent = open ? 'Hide' : 'Show';
+      }),
+      button('Copy', () => copy(n)),
+      button('Edit', async () => {
+        $('name').value = n;
+        $('value').value = await value(n);
+        sync();
+        $('value').focus();
+        scrollTo(0, 0);
+      }),
+      button('Delete', async () => {
+        if (!confirm('Delete ' + n + '?')) return;
+        await api('DELETE', '/api/var?name=' + encodeURIComponent(n));
+        await load();
+        say('Deleted ' + n);
+      }, 'bad'));
+    row.append(who, acts);
+    return row;
+  }));
+  if (!shown.length) $('list').textContent = names.length ? 'No name matches.' : 'Nothing yet. Add your first variable above.';
+}
+function sync() { $('save').textContent = names.includes($('name').value) ? 'Update' : 'Add'; }
+async function load() {
+  const out = await api('GET', '/api/names');
+  names = out.names;
+  $('path').textContent = out.path;
+  render();
+  sync();
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('name').value.trim();
+  try {
+    await api('PUT', '/api/var', {name, value: $('value').value});
+    $('form').reset();
+    $('value').type = 'password';
+    $('peek').textContent = 'Show';
+    await load();
+    say('Saved ' + name);
+  } catch (err) { fail(err); }
+};
+$('peek').onclick = () => {
+  const hidden = $('value').type === 'password';
+  $('value').type = hidden ? 'text' : 'password';
+  $('peek').textContent = hidden ? 'Hide' : 'Show';
+};
+$('name').oninput = sync;
+$('filter').oninput = render;
+onhashchange = () => location.reload();
+load().catch(fail);
+</script>
+</body>
+</html>
