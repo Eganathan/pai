@@ -6,7 +6,7 @@
 
 ## Install
 
-From a release, once one is published:
+macOS or Linux, one line:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Eganathan/pai/main/scripts/install.sh | bash
