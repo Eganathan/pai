@@ -52,7 +52,9 @@ or open a new shell to start clean.`,
 pai import --aliasly [FILE]
 
 The first copies the variables of a .env file. A name you have already gets the new value.
-The second copies aliases from aliasly: it shows them and asks first, and leaves aliasly's own file as it is.`,
+The second copies aliases from aliasly, with their descriptions: it shows them and asks first, and leaves aliasly's
+own file as it is. An action you have already with the same command and folder only gets the description, if it
+has none.`,
 	"backup": `pai backup FILE [--force]
 
 Save your variables (folders' ones too) and actions in one encrypted file. It asks for a passphrase of
@@ -63,20 +65,38 @@ Without the passphrase nobody can open the file, you included.
 
 Bring variables and actions back from a backup. It shows the names it would add or change, and asks first.
 Nothing you have is removed.`,
-	"cmd": `pai cmd add NAME [--dir FOLDER | --anywhere] -- COMMAND
-pai cmd ls
+	"cmd": `pai cmd add NAME [--dir FOLDER | --anywhere] [--description TEXT] -- COMMAND
+pai cmd ls [--json]
 pai cmd rm NAME
 
 Save a command under a short name. In pai ui it is a button.
 It runs in the folder you are in now, in FOLDER, or with --anywhere in the folder you call it from.
 {{name}} asks for a value, {{name=default}} has one. Use '...' so that your shell leaves them alone:
-  pai cmd add --anywhere gc -- 'git commit -am {{message}}'
+  pai cmd add gc --anywhere --description "Commit everything" -- 'git commit -am {{message}}'
   pai do gc "fix login"
-To type gc on its own, see: pai help shell`,
+To type gc on its own, see: pai help shell
+
+--description says what it is for; lists and the search show it. Saving the action again keeps it unless you
+give a new one, and --description "" takes it away. Options go after NAME and before --.
+ls --json prints each action's name, description, command, dir and params, for programs to read.
+pai alone, in a terminal, searches the actions: type words to narrow the list, a number to run one,
+or press Enter on an empty line to quit.`,
 	"do": `pai do NAME [ARGS]
 
 Run a saved command. ARGS fill its {{names}} in order; one you leave out is asked for.
-See what there is with: pai cmd ls`,
+See what there is with: pai cmd ls
+To search them instead, type pai on its own. To see one before running it: pai show NAME`,
+	"show": `pai show NAME [ARGS]
+
+Print what pai do NAME ARGS would give sh, and run nothing.
+  pai show gc "fix login"
+A value that is not a plain word is passed in a variable, so it is printed first, as PAI_ARG_name='...'.
+Words beyond the {{names}} are printed as set -- '...'. A {{name}} left as written has no value yet.
+The folder it runs in and your variables are not printed.`,
+	"agent": `pai agent
+
+Print a short text that tells an AI agent how to find, check and run your actions without reading your values.
+Put it where your agent reads its instructions:  pai agent >> AGENTS.md`,
 	"shell": `eval "$(pai shell zsh)"
 eval "$(pai shell bash)"
 
@@ -109,8 +129,8 @@ Everything also works without the page: pai help`,
 	"version": "pai version\n\nPrint which build this is.",
 }
 
-// helpFor is the help a command line asks for, if it asks for any. What follows `run`, `do NAME` or `--` belongs to
-// the command being run and is left alone.
+// helpFor is the help a command line asks for, if it asks for any. What follows `run`, `do NAME`, `show NAME` or `--`
+// belongs to the command being run and is left alone.
 func helpFor(args []string) (string, bool) {
 	if len(args) == 0 {
 		return usage, true
@@ -130,7 +150,7 @@ func helpFor(args []string) (string, bool) {
 		return "", false
 	}
 	for i, a := range args[1:] {
-		if a == "--" || ((name == "run" || name == "do") && i > 0) {
+		if a == "--" || ((name == "run" || name == "do" || name == "show") && i > 0) {
 			return "", false
 		}
 		if a == "--help" || a == "-h" {

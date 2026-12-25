@@ -74,6 +74,33 @@ pai ports                        # what is listening, and from which folder
 pai ports stop 3000              # says so if it did not go; then add --force
 ```
 
+### Find one, look at it, run it
+
+An action can say what it is for. Lists show it, and so does the page, where the action form has a field for it.
+
+```sh
+pai cmd add web --description "Start the shop's dev server" -- npm run dev
+pai                              # in a terminal: your actions, to search and run
+pai show web                     # print what it would run, without running it
+pai cmd ls --json                # name, description, command, dir and params, for programs
+```
+
+- `pai` on its own lists your actions. Type words to narrow the list by name, description and command, or a number to run one. It asks for missing values, as `pai do` does. An empty line quits. With no actions, or outside a terminal, `pai` prints the help.
+- `pai show NAME [ARGS]` prints what `pai do NAME ARGS` would give `sh`. A value that is not a plain word shows as a `PAI_ARG_…` line above the command. A `{{name}}` left as written has no value yet.
+- Saving an action again keeps its description unless you give a new one. `--description ""` takes it away.
+
+### For AI agents
+
+`pai agent` prints a short text that tells an agent to find actions with `pai cmd ls --json`, check one with `pai show`, run it with `pai do`, and never to read your values with `pai get` or `pai export`. Put it where your agent reads its instructions:
+
+```sh
+pai agent >> AGENTS.md
+```
+
+It is an instruction, not a lock: an agent that runs as you can still read the file.
+
+### The page, and ports
+
 `pai ui` does the same. Make an action once, then press it to run, stop it, and read its output. Find a port by its number, program or folder, then open it or stop it. Actions started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
 
 ### Parts that change
@@ -92,7 +119,7 @@ A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you
 
 ### From aliasly
 
-`pai import --aliasly` reads aliasly's own file, or one you name. It shows what it would add, keeps yours where a name is taken, and asks. aliasly's file is never changed. Actions run in `sh`, so an alias that needs zsh or bash features may need a small change. Don't load both tools' shell lines at once: the later one wins.
+`pai import --aliasly` reads aliasly's own file, or one you name. It shows what it would add, keeps yours where a name is taken, and asks. Descriptions come too: an action you already have with the same command and folder only gets the description, if it has none. aliasly's file is never changed. Actions run in `sh`, so an alias that needs zsh or bash features may need a small change. Don't load both tools' shell lines at once: the later one wins.
 
 ## The file
 

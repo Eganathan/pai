@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,8 +18,8 @@ type aliaslyParam struct {
 }
 
 type aliaslyAlias struct {
-	name, command string
-	params        []aliaslyParam
+	name, command, description string
+	params                     []aliaslyParam
 }
 
 func aliaslyPath() (string, error) {
@@ -219,7 +220,7 @@ func readAliasly(text string) ([]aliaslyAlias, error) {
 	var list []aliaslyAlias
 	for _, it := range items {
 		m, _ := it.(map[string]any)
-		a := aliaslyAlias{name: str(m["name"]), command: str(m["command"])}
+		a := aliaslyAlias{name: str(m["name"]), command: str(m["command"]), description: str(m["description"])}
 		params, _ := m["params"].([]any)
 		for _, p := range params {
 			m, _ := p.(map[string]any)
@@ -232,7 +233,7 @@ func readAliasly(text string) ([]aliaslyAlias, error) {
 
 // action turns an alias into an action, or says why it cannot be the same.
 func (a aliaslyAlias) action() (Command, error) {
-	c := Command{Line: strings.TrimSpace(a.command)}
+	c := Command{Line: strings.TrimSpace(a.command), Description: oneLine(a.description)}
 	if err := checkCommand(a.name, c); err != nil {
 		return c, err
 	}
@@ -282,6 +283,7 @@ func importAliasly(s Store, args []string) error {
 		return err
 	}
 	add := map[string]Command{}
+	describe := map[string]Command{} // already here, without the description aliasly has
 	var clashes, left, notes []string
 	same := 0
 	for _, a := range list {
@@ -290,8 +292,11 @@ func importAliasly(s Store, args []string) error {
 		switch {
 		case err != nil:
 			left = append(left, err.Error())
-		case taken && old == c:
+		case taken && old.Line == c.Line && old.Dir == c.Dir:
 			same++
+			if old.Description == "" && c.Description != "" {
+				describe[a.name] = c
+			}
 		case taken:
 			clashes = append(clashes, a.name)
 		default:
@@ -308,25 +313,58 @@ func importAliasly(s Store, args []string) error {
 	}
 	var adding []string
 	for _, n := range sortedKeys(add) {
-		adding = append(adding, n+"  "+strings.ReplaceAll(add[n].Line, "\n", "\n    "))
+		line := n + "  " + strings.ReplaceAll(add[n].Line, "\n", "\n    ")
+		if add[n].Description != "" {
+			line += "  # " + add[n].Description
+		}
+		adding = append(adding, line)
+	}
+	var describing []string
+	for _, n := range sortedKeys(describe) {
+		describing = append(describing, n+"  "+describe[n].Description)
 	}
 	show("Will add:", adding)
+	show("Will give a description to:", describing)
 	show("Already in pai with another command, so yours stays:", clashes)
 	show("Left out:", left)
 	show("Note:", notes)
 	if same > 0 {
 		fmt.Fprintf(os.Stderr, "%d already here\n", same)
 	}
-	if len(add) == 0 {
+	var doing []string
+	if len(add) > 0 {
+		doing = append(doing, fmt.Sprintf("add these %d", len(add)))
+	}
+	if len(describe) > 0 {
+		doing = append(doing, fmt.Sprintf("describe these %d", len(describe)))
+	}
+	if len(doing) == 0 {
 		fmt.Fprintln(os.Stderr, "nothing to add")
 		return nil
 	}
-	if !confirm(fmt.Sprintf("Add these %d? aliasly's file is not changed.", len(add))) {
+	question := strings.Join(doing, " and ")
+	question = strings.ToUpper(question[:1]) + question[1:]
+	if !confirm(question + "? aliasly's file is not changed.") {
 		return errors.New("nothing added")
 	}
-	if err := s.AddCommands(add); err != nil {
+	// Under the lock, so a description written while the question waited stays.
+	err = s.editCommands(func(all map[string]Command) error {
+		maps.Copy(all, add)
+		for n, c := range describe {
+			if now, ok := all[n]; ok && now.Line == c.Line && now.Dir == c.Dir && now.Description == "" {
+				all[n] = c
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "added %d\n", len(add))
+	if len(add) > 0 {
+		fmt.Fprintf(os.Stderr, "added %d\n", len(add))
+	}
+	if len(describe) > 0 {
+		fmt.Fprintf(os.Stderr, "described %d\n", len(describe))
+	}
 	return nil
 }

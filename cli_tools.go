@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,8 +15,10 @@ import (
 )
 
 func cmdCommand(s Store, args []string) error {
-	const help = "usage: pai cmd add NAME [--dir FOLDER | --anywhere] -- COMMAND | pai cmd ls | pai cmd rm NAME"
+	const help = "usage: pai cmd add NAME [--dir FOLDER | --anywhere] [--description TEXT] -- COMMAND | pai cmd ls [--json] | pai cmd rm NAME"
 	switch {
+	case len(args) == 2 && args[0] == "ls" && args[1] == "--json":
+		return listJSON(s)
 	case len(args) == 1 && args[0] == "ls":
 		all, err := s.Commands()
 		if err != nil {
@@ -26,7 +29,11 @@ func cmdCommand(s Store, args []string) error {
 			if dir == "" {
 				dir = "wherever you are"
 			}
-			fmt.Printf("%s\t%s\t(%s)\n", n, all[n].Line, dir)
+			fmt.Printf("%s\t%s\t(%s)", n, all[n].Line, dir)
+			if all[n].Description != "" {
+				fmt.Printf("\t%s", all[n].Description)
+			}
+			fmt.Println()
 		}
 	case len(args) == 2 && args[0] == "rm":
 		return s.DeleteCommand(args[1])
@@ -38,6 +45,7 @@ func cmdCommand(s Store, args []string) error {
 		f := flag.NewFlagSet("cmd add", flag.ContinueOnError)
 		dir := f.String("dir", wd, "folder to run in")
 		anywhere := f.Bool("anywhere", false, "run in the folder you are in at the time")
+		description := f.String("description", "", "what it is for")
 		if err := f.Parse(args[2:]); err != nil {
 			return err
 		}
@@ -63,7 +71,17 @@ func cmdCommand(s Store, args []string) error {
 			}
 			line = strings.Join(quoted, " ")
 		}
-		if err := s.SaveCommand(args[1], Command{line, folder}); err != nil {
+		// Saving an action again keeps its description unless a new one is given.
+		given := false
+		f.Visit(func(set *flag.Flag) { given = given || set.Name == "description" })
+		if !given {
+			old, err := s.Command(args[1])
+			if err != nil && !errors.Is(err, errNotFound) {
+				return err
+			}
+			*description = old.Description
+		}
+		if err := s.SaveCommand(args[1], Command{Line: line, Dir: folder, Description: *description}); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "saved", args[1])
@@ -76,6 +94,41 @@ func cmdCommand(s Store, args []string) error {
 	return nil
 }
 
+// listJSON prints the actions for a program to read.
+func listJSON(s Store) error {
+	all, err := s.Commands()
+	if err != nil {
+		return err
+	}
+	type action struct {
+		Name        string  `json:"name"`
+		Description string  `json:"description"`
+		Command     string  `json:"command"`
+		Dir         string  `json:"dir"`
+		Params      []Param `json:"params"`
+	}
+	list := []action{} // never nil, so no actions is [] and not null
+	for _, n := range sortedKeys(all) {
+		c := all[n]
+		list = append(list, action{n, c.Description, c.Line, c.Dir, c.params()})
+	}
+	out := json.NewEncoder(os.Stdout)
+	out.SetEscapeHTML(false) // && and > stay as they are typed
+	out.SetIndent("", "  ")
+	return out.Encode(list)
+}
+
+// take fills an action's parameters with words, in order; the words left over are extra.
+func (c Command) take(words []string) (values map[string]string, extra []string) {
+	values = map[string]string{}
+	for _, p := range c.params() {
+		if len(words) > 0 {
+			values[p.Name], words = words[0], words[1:]
+		}
+	}
+	return values, words
+}
+
 // cmdDo replaces pai with the saved command; extra words are passed to it.
 func cmdDo(s Store, args []string) error {
 	if len(args) == 0 {
@@ -85,13 +138,9 @@ func cmdDo(s Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Words fill the parameters in order; the rest are added at the end.
-	extra := args[1:]
-	values := map[string]string{}
+	values, extra := c.take(args[1:])
 	for _, p := range c.params() {
-		if len(extra) > 0 {
-			values[p.Name], extra = extra[0], extra[1:]
-		} else if p.Required {
+		if _, given := values[p.Name]; !given && p.Required {
 			if values[p.Name], err = ask(p.Name + ": "); err != nil {
 				return fmt.Errorf("%s needs a value for %s", args[0], p.Name)
 			}
@@ -114,11 +163,7 @@ func cmdDo(s Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	line := c.script()
-	if len(extra) > 0 {
-		line += ` "$@"`
-	}
-	return syscall.Exec(sh, append([]string{"sh", "-c", line, args[0]}, extra...), append(env, given...))
+	return syscall.Exec(sh, append([]string{"sh", "-c", c.scriptFor(extra), args[0]}, extra...), append(env, given...))
 }
 
 func cmdShell(s Store, args []string) error {

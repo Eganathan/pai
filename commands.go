@@ -18,8 +18,9 @@ import (
 
 // Command is a shell line saved under a name, run in Dir with the variables that apply there.
 type Command struct {
-	Line string `json:"command"`
-	Dir  string `json:"dir"`
+	Line        string `json:"command"`
+	Dir         string `json:"dir"`
+	Description string `json:"description,omitempty"` // one line saying what it is for
 }
 
 var commandRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
@@ -69,12 +70,17 @@ func checkCommand(name string, c Command) error {
 	return nil
 }
 
+// oneLine is a description as it is kept: lists give each action one line.
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
 // AddCommands adds or replaces commands in one write.
 func (s Store) AddCommands(add map[string]Command) error {
 	for n, c := range add {
 		if err := checkCommand(n, c); err != nil {
 			return err
 		}
+		c.Description = oneLine(c.Description)
+		add[n] = c
 	}
 	return s.editCommands(func(all map[string]Command) error {
 		maps.Copy(all, add)
@@ -121,6 +127,14 @@ func (c Command) script() string {
 		return "set -e\n" + line
 	}
 	return line
+}
+
+// scriptFor is the script with the words that filled no parameter added at its end.
+func (c Command) scriptFor(extra []string) string {
+	if len(extra) > 0 {
+		return c.script() + ` "$@"`
+	}
+	return c.script()
 }
 
 // folder is where an action runs: its saved folder, or the one pai is in.

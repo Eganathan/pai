@@ -164,7 +164,7 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		}
 		list := []map[string]any{}
 		for _, n := range sortedKeys(all) {
-			item := map[string]any{"name": n, "command": all[n].Line, "dir": all[n].Dir, "params": all[n].params(), "running": false, "status": "", "output": ""}
+			item := map[string]any{"name": n, "description": all[n].Description, "command": all[n].Line, "dir": all[n].Dir, "params": all[n].params(), "running": false, "status": "", "output": ""}
 			if j := running.get(n); j != nil {
 				item["running"], item["status"], item["output"] = j.state()
 			}

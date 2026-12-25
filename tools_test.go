@@ -21,10 +21,10 @@ func TestSavedCommandRunsWithVariablesAndStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The child starts before the output that says it is time to stop.
-	if err := s.SaveCommand("say", Command{`sleep 30 & echo "$GREETING"; wait`, dir}); err != nil {
+	if err := s.SaveCommand("say", Command{Line: `sleep 30 & echo "$GREETING"; wait`, Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if s.SaveCommand("bad name", Command{"ls", ""}) == nil || s.SaveCommand("x", Command{" ", ""}) == nil {
+	if s.SaveCommand("bad name", Command{Line: "ls"}) == nil || s.SaveCommand("x", Command{Line: " "}) == nil {
 		t.Fatal("expected refusals")
 	}
 	js := &jobs{}
@@ -138,7 +138,7 @@ func TestStopPortSaysWhetherItStopped(t *testing.T) {
 
 func TestStepsStopAtTheFirstFailure(t *testing.T) {
 	s := Store{filepath.Join(t.TempDir(), "env")}
-	if err := s.SaveCommand("steps", Command{"echo one\r\nfalse\necho three\n", ""}); err != nil {
+	if err := s.SaveCommand("steps", Command{Line: "echo one\r\nfalse\necho three\n"}); err != nil {
 		t.Fatal(err)
 	}
 	js := &jobs{}

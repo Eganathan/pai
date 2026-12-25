@@ -34,10 +34,14 @@ A variable can belong to one folder: pai set --dir FOLDER NAME, and pai rm --dir
 Only programs run for that folder, or inside it, get it.
 
 Actions, which are commands saved under a name (buttons in pai ui):
+  pai                           in a terminal: search them and run one
   pai cmd add NAME -- COMMAND   save one (runs in this folder, --dir FOLDER or --anywhere)
-  pai cmd ls | rm NAME
+                                --description TEXT says what it is for
+  pai cmd ls | rm NAME          list them (ls --json for programs), or delete one
   pai import --aliasly [FILE]   copy aliases in from aliasly; shows them and asks
   pai do NAME [ARGS]            run it; {{name}} and {{name=default}} take the ARGS
+  pai show NAME [ARGS]          print what it would run, without running it
+  pai agent                     how an AI agent finds and runs them
   eval "$(pai shell zsh)"       then type the names on their own (or bash)
 
 Ports:
@@ -59,6 +63,11 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 0 && atTerminal(os.Stdin) && atTerminal(os.Stdout) {
+		if searched, err := search(); searched {
+			return err
+		}
+	}
 	if text, asked := helpFor(args); asked {
 		fmt.Print(text)
 		return nil
@@ -169,6 +178,10 @@ func run(args []string) error {
 		return cmdShell(s, rest)
 	case cmd == "do":
 		return cmdDo(s, rest)
+	case cmd == "show":
+		return cmdShow(s, rest)
+	case cmd == "agent" && len(rest) == 0:
+		fmt.Print(agentText)
 	case cmd == "ports":
 		return cmdPorts(rest)
 	case cmd == "ui":

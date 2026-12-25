@@ -25,6 +25,7 @@ const list = [
   {name: 'C', dir: ''}, {name: 'D', dir: '/w/end '},
 ];
 const sent = [], asked = [], copied = [];
+const saved = [{name: 'web', command: 'npm run dev', dir: '', description: 'Start the shop', params: [], status: ''}];
 // The folders the picker finds: each one's, and with hidden=1 ".git" too.
 const tree = {'/': ['home'], '/home': ['me'], '/home/me': ['notes', 'shop'], '/home/me/shop': [], '/w/shop': ['api']};
 const listing = url => {
@@ -42,6 +43,7 @@ const context = {
   fetch: async (url, o) => {
     sent.push([o.method, url, o.body].filter(Boolean).join(' '));
     const out = url === '/api/names' ? {vars: list, path: '/p'} :
+      url === '/api/commands' ? {commands: saved, here: '/h'} :
       url.startsWith('/api/value') ? {value: 'v'} :
       url.startsWith('/api/folders') ? listing(url) :
       {name: 'A', dir: o.body && JSON.parse(o.body).dir ? '/w/shop' : ''};
@@ -197,6 +199,19 @@ const press = async (row, label) => {
   await settle();
   is('the newest request wins', $('fpath').textContent, '/home');
   await click($('fcancel'));
+
+  // An action's description is listed, and editing the action keeps it.
+  await context.actions();
+  const action = $('clist').children[0];
+  is('the description is listed', text(action.children[1]).startsWith('Start the shop'), true);
+  await click(action.children[2].children.find(b => b.textContent === 'Edit'));
+  is('edit fills the description', $('cdesc').value, 'Start the shop');
+  $('cline').value = 'npm start';
+  await $('cform').onsubmit({preventDefault() {}});
+  is('save sends it', sent.find(s => s.startsWith('PUT /api/command ')),
+    'PUT /api/command {"name":"web","command":"npm start","dir":"","description":"Start the shop"}');
+  await click($('cnew'));
+  is('a new action starts without one', $('cdesc').value, '');
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e.stack); process.exit(1); });

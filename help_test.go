@@ -6,7 +6,7 @@ import (
 )
 
 func TestEveryCommandHasHelp(t *testing.T) {
-	for _, name := range []string{"set", "ls", "get", "rm", "run", "export", "import", "backup", "restore", "cmd", "do", "shell", "ports", "ui", "path", "version"} {
+	for _, name := range []string{"set", "ls", "get", "rm", "run", "export", "import", "backup", "restore", "cmd", "do", "show", "agent", "shell", "ports", "ui", "path", "version"} {
 		for _, args := range [][]string{{name, "--help"}, {name, "-h"}, {"help", name}} {
 			text, ok := helpFor(args)
 			if !ok || !strings.Contains(text, "pai "+name) {
@@ -23,7 +23,7 @@ func TestEveryCommandHasHelp(t *testing.T) {
 }
 
 func TestHelpOfTheCommandBeingRunIsItsOwn(t *testing.T) {
-	for _, args := range [][]string{{"run", "--", "ls", "--help"}, {"run", "ls", "--help"}, {"do", "gc", "--help"}, {"cmd", "add", "x", "--", "ls", "-h"}, {"nothing", "--help"}} {
+	for _, args := range [][]string{{"run", "--", "ls", "--help"}, {"run", "ls", "--help"}, {"do", "gc", "--help"}, {"show", "gc", "--help"}, {"show", "gc", "x", "-h"}, {"cmd", "add", "x", "--", "ls", "-h"}, {"nothing", "--help"}} {
 		if _, ok := helpFor(args); ok {
 			t.Errorf("%v was taken as a question to pai", args)
 		}

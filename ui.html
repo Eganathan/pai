@@ -19,7 +19,7 @@ input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);bo
 input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
 textarea{resize:vertical}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
-#cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cform .pick{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
+#cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cdesc{flex-basis:100%}#cform .pick{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
 #name{flex:1 1 180px}#value{flex:3 1 260px}#form .pick{flex:1 1 400px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
@@ -33,7 +33,7 @@ button.bad{color:var(--bad)}
 .steps{white-space:pre-wrap}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plist .who{flex-basis:200px}
 .port{flex:0 0 58px;font:700 17px ui-monospace,monospace;color:var(--accent)}
-.press{flex:0 1 auto;min-width:104px;max-width:100%;text-align:left;overflow-wrap:anywhere}.state{color:var(--ink)}#clist .who{flex-basis:200px}
+.press{flex:0 1 auto;min-width:104px;max-width:100%;text-align:left;overflow-wrap:anywhere}.state{color:var(--ink)}#clist .who{flex-basis:200px;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 dialog{width:min(420px,calc(100vw - 32px));background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}dialog::backdrop{background:#0008}
 h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px}#chelp{flex-basis:100%;margin:0}
@@ -72,6 +72,7 @@ button:disabled{opacity:.5;cursor:default}
 <input id="cname" placeholder="name, e.g. web" aria-label="Action name" required spellcheck="false" autocapitalize="off">
 <textarea id="cline" rows="3" placeholder="command or script, e.g. npm run dev (one step per line)" aria-label="Command or script" required spellcheck="false" autocapitalize="off"></textarea>
 <p class="v" id="chelp">Write {{name}}, or {{name=default}}, for a part to be asked for each time.</p>
+<input id="cdesc" placeholder="what it is for (optional)" aria-label="Description">
 <div class="pick"><input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off"><button type="button" id="cchoose" aria-label="Choose a folder">Choose…</button></div>
 <button class="main">Save</button>
 <button type="button" id="ccancel">Cancel</button>
@@ -218,10 +219,11 @@ function editAction(c) {
   $('cname').value = c.name;
   $('cline').value = c.command;
   $('cdir').value = c.dir;
+  $('cdesc').value = c.description || '';
   scrollTo(0, 0);
   $(c.name ? 'cline' : 'cname').focus();
 }
-const newAction = () => editAction({name: '', command: '', dir: ''});
+const newAction = () => editAction({name: '', command: '', dir: '', description: ''});
 async function runAction(c, values = {}) {
   opened.add(c.name);
   await post('/api/command/run' + q(c.name), values);
@@ -258,6 +260,7 @@ async function actions() {
       ? button('\u25a0 Stop ' + c.name, async () => { await post('/api/command/stop' + q(c.name)); await actions(); }, 'press bad')
       : button('\u25b6 ' + c.name, () => c.params.length ? askThenRun(c) : runAction(c), 'press main');
     press.setAttribute('aria-label', (c.running ? 'Stop ' : 'Run ') + c.name);
+    if (c.description) who.append(el('div', '', c.description));
     who.append(el('div', 'v steps', c.command), el('div', 'v', 'in ' + (c.dir || here)));
     if (c.running || c.status) who.append(el('div', 'v state', c.running ? 'running' : c.status));
     acts.append(
@@ -399,7 +402,7 @@ $('cform').onsubmit = async e => {
   e.preventDefault();
   const name = $('cname').value.trim();
   try {
-    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: tidy($('cdir').value)});
+    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: tidy($('cdir').value), description: $('cdesc').value});
     $('cform').reset();
     editAction(null);
     await actions();
