@@ -58,6 +58,13 @@ func run(args []string) error {
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
+	if (cmd == "set" || cmd == "get" || cmd == "rm") && len(rest) == 1 {
+		name, err := plainName(rest[0])
+		if err != nil {
+			return err
+		}
+		rest = []string{name}
+	}
 	switch {
 	case cmd == "set" && len(rest) == 1:
 		if !nameRe.MatchString(rest[0]) {
@@ -70,7 +77,7 @@ func run(args []string) error {
 		if err := s.Set(map[string]string{rest[0]: value}); err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stderr, "saved", rest[0])
+		fmt.Fprintf(os.Stderr, "saved %s; in Keel, name it env:%s\n", rest[0], rest[0])
 	case cmd == "set":
 		return fmt.Errorf("usage: pai set NAME (the value is asked for, so it stays out of your shell history)")
 	case cmd == "ls" && len(rest) == 0:

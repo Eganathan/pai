@@ -68,6 +68,70 @@ func TestImport(t *testing.T) {
 	}
 }
 
+func TestKeelNames(t *testing.T) {
+	t.Setenv("PAI_FILE", filepath.Join(t.TempDir(), "env"))
+	path, _ := defaultPath()
+	s := Store{path}
+	if err := s.Set(map[string]string{"TOKEN": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"get", "env:TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"rm", "env:TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"set", "get", "rm"} {
+		if err := run([]string{cmd, "keychain:TOKEN"}); err == nil || !strings.Contains(err.Error(), "keychain, not in pai") {
+			t.Fatal(cmd, err)
+		}
+	}
+	h := handler(s, "tok", &jobs{})
+	do := func(method, url, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://127.0.0.1"+url, strings.NewReader(body))
+		r.Header.Set("X-Pai-Token", "tok")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := do("PUT", "/api/var", `{"name":" env:PAGE ","value":"v"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"PAGE"`) {
+		t.Fatal(w.Code, w.Body)
+	}
+	if names, _ := s.Names(); len(names) != 1 || names[0] != "PAGE" {
+		t.Fatal(names)
+	}
+	if w := do("GET", "/api/value?name=env:PAGE", ""); !strings.Contains(w.Body.String(), `"v"`) {
+		t.Fatal(w.Body)
+	}
+	if w := do("PUT", "/api/var", `{"name":"keychain:PAGE","value":"v"}`); w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := do("DELETE", "/api/var?name=env:PAGE", ""); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body)
+	}
+}
+
+func TestSetReadsPipeAndTakesKeelName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "env")
+	t.Setenv("PAI_FILE", path)
+	in := filepath.Join(t.TempDir(), "in")
+	os.WriteFile(in, []byte("not-a-real-value\n"), 0o600)
+	f, err := os.Open(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = old }()
+	if err := run([]string{"set", "env:TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "TOKEN=not-a-real-value\n" {
+		t.Fatalf("%q", data)
+	}
+}
+
 func TestUIRefusesStrangers(t *testing.T) {
 	s := Store{filepath.Join(t.TempDir(), "env")}
 	h := handler(s, "tok", &jobs{})

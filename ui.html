@@ -104,7 +104,7 @@ async function copy(name) {
   say('Copied ' + name);
 }
 function render() {
-  const q = $('filter').value.toLowerCase();
+  const q = plain($('filter').value).toLowerCase();
   const shown = names.filter(n => n.toLowerCase().includes(q));
   $('list').replaceChildren(...shown.map(n => {
     const row = el('div', 'row'), who = el('div', 'who'), v = el('div', 'v', '••••••••'), acts = el('div', 'acts');
@@ -135,7 +135,8 @@ function render() {
   }));
   if (!shown.length) $('list').textContent = names.length ? 'No name matches.' : 'Nothing yet. Add your first variable above.';
 }
-function sync() { $('save').textContent = names.includes($('name').value) ? 'Update' : 'Add'; }
+const plain = name => name.trim().replace(/^env:/, ''); // Keel writes env:NAME
+function sync() { $('save').textContent = names.includes(plain($('name').value)) ? 'Update' : 'Add'; }
 async function load() {
   const out = await api('GET', '/api/names');
   names = out.names;
@@ -145,14 +146,13 @@ async function load() {
 }
 $('form').onsubmit = async e => {
   e.preventDefault();
-  const name = $('name').value.trim();
   try {
-    await api('PUT', '/api/var', {name, value: $('value').value});
+    const {name} = await api('PUT', '/api/var', {name: $('name').value, value: $('value').value});
     $('form').reset();
     $('value').type = 'password';
     $('peek').textContent = 'Show';
     await load();
-    say('Saved ' + name);
+    say('Saved ' + name + '. In Keel, name it env:' + name);
   } catch (err) { fail(err); }
 };
 $('peek').onclick = () => {

@@ -94,6 +94,15 @@ func (s Store) Get(name string) (string, error) {
 	return v, nil
 }
 
+// plainName takes a name as Keel writes it: env:NAME is NAME here.
+func plainName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "keychain:") {
+		return "", fmt.Errorf("%s is kept in the system's keychain, not in pai", name)
+	}
+	return strings.TrimPrefix(name, "env:"), nil
+}
+
 func checkPair(name, value string) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("%q is not a variable name (letters, digits and _, not starting with a digit)", name)

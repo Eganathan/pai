@@ -54,7 +54,11 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		return map[string]any{"names": names, "path": s.Path}, err
 	})
 	api("GET /api/value", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		v, err := s.Get(r.URL.Query().Get("name"))
+		n, err := plainName(r.URL.Query().Get("name"))
+		if err != nil {
+			return nil, err
+		}
+		v, err := s.Get(n)
 		return map[string]string{"value": v}, err
 	})
 	api("PUT /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -65,10 +69,18 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 			return nil, err
 		}
-		return map[string]bool{"ok": true}, s.Set(map[string]string{in.Name: in.Value})
+		n, err := plainName(in.Name)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"name": n}, s.Set(map[string]string{n: in.Value})
 	})
 	api("DELETE /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		return map[string]bool{"ok": true}, s.Delete(r.URL.Query().Get("name"))
+		n, err := plainName(r.URL.Query().Get("name"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, s.Delete(n)
 	})
 
 	name := func(r *http.Request) string { return r.URL.Query().Get("name") }
