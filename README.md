@@ -47,7 +47,7 @@ pai rm --dir ~/work/shop DATABASE_URL    # only that one
 - `set` and `rm` without `--dir` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
 - pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
 - **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
-- The page (`pai ui`) shows and edits only shared variables for now.
+- The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded); leave it empty for a shared variable.
 
 This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
 

@@ -90,6 +90,8 @@ Show what is listening on this computer, and from which folder it was started; s
 	"ui": `pai ui [--port N] [--no-open]
 
 Variables, actions and ports in the browser. It is open to this computer only, with a new link at each start.
+A folder's variable shows its folder. To add one there, fill in the folder field with the folder's full path;
+leave it empty for a shared variable.
 --port N    another port (default 4724; 0 takes any free one)
 --no-open   only print the link
 

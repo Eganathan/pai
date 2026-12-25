@@ -280,8 +280,8 @@ func TestActionsUseTheirFolder(t *testing.T) {
 	}
 }
 
-// The page has no folders yet: it shows and edits the shared variables only.
-func TestThePageKeepsToSharedVariables(t *testing.T) {
+// Calls that name no folder never reach a folder's variable.
+func TestNoFolderMeansSharedOnly(t *testing.T) {
 	s, root := folders(t, "a")
 	a := filepath.Join(root, "a")
 	must(t, s.SetIn(a, "ONLY", "secret"), s.Set(map[string]string{"S": "1"}))

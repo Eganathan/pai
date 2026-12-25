@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
@@ -14,7 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"syscall"
 )
 
@@ -23,6 +27,39 @@ var page []byte
 
 //go:embed icon.svg
 var icon []byte
+
+// variable is one variable as the page names it. Dir is "" for a shared one.
+type variable struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// variables lists every variable in the file by name, the shared one first.
+func (s Store) variables() ([]variable, error) {
+	all, err := s.All()
+	if err != nil {
+		return nil, err
+	}
+	list := []variable{} // never nil, so an empty list reaches the page as []
+	for key := range all {
+		name, dir, _ := splitKey(key)
+		list = append(list, variable{name, dir})
+	}
+	slices.SortFunc(list, func(a, b variable) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Dir, b.Dir))
+	})
+	return list, nil
+}
+
+// pageVariable reads which variable the page means. A folder must be written in
+// full: on the page nothing shows what a shorter path would start from.
+func pageVariable(name, dir string) (string, string, error) {
+	n, err := plainName(name)
+	if err == nil && dir != "" && !filepath.IsAbs(dir) {
+		err = errors.New("write the folder's path in full, starting with /")
+	}
+	return n, dir, err
+}
 
 // handler serves the page to anyone on this machine, and the variables only to
 // a caller that has the token from the printed link.
@@ -57,37 +94,60 @@ func handler(s Store, token string, running *jobs) http.Handler {
 	}
 
 	api("GET /api/names", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		names, err := s.Names()
-		return map[string]any{"names": names, "path": s.Path}, err
+		list, err := s.variables()
+		return map[string]any{"vars": list, "path": s.Path}, err
 	})
 	api("GET /api/value", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		n, err := plainName(r.URL.Query().Get("name"))
+		n, dir, err := pageVariable(r.URL.Query().Get("name"), r.URL.Query().Get("dir"))
 		if err != nil {
 			return nil, err
 		}
-		v, err := s.Get(n)
-		return map[string]string{"value": v}, err
+		if dir == "" {
+			v, err := s.Get(n)
+			return map[string]string{"value": v}, err
+		}
+		// The folder's own line, not what a program there gets: a folder that
+		// has been deleted keeps its variables, and the page lists them.
+		all, err := s.All()
+		if err != nil {
+			return nil, err
+		}
+		v, ok := all[n+"@"+dir]
+		if !ok {
+			return nil, fmt.Errorf("%s in %s: %w", n, dir, errNotFound)
+		}
+		return map[string]string{"value": v}, nil
 	})
 	api("PUT /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var in struct {
 			Name  string `json:"name"`
+			Dir   string `json:"dir"`
 			Value string `json:"value"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 			return nil, err
 		}
-		n, err := plainName(in.Name)
+		n, dir, err := pageVariable(in.Name, in.Dir)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"name": n}, s.Set(map[string]string{n: in.Value})
+		if dir == "" {
+			return variable{Name: n}, s.Set(map[string]string{n: in.Value})
+		}
+		if err := s.SetIn(dir, n, in.Value); err != nil {
+			return nil, err
+		}
+		return variable{n, realPath(dir)}, nil
 	})
 	api("DELETE /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		n, err := plainName(r.URL.Query().Get("name"))
+		n, dir, err := pageVariable(r.URL.Query().Get("name"), r.URL.Query().Get("dir"))
 		if err != nil {
 			return nil, err
 		}
-		return map[string]bool{"ok": true}, s.Delete(n)
+		if dir == "" {
+			return map[string]bool{"ok": true}, s.Delete(n)
+		}
+		return map[string]bool{"ok": true}, s.DeleteIn(dir, n)
 	})
 
 	name := func(r *http.Request) string { return r.URL.Query().Get("name") }

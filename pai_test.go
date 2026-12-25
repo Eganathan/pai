@@ -144,7 +144,7 @@ func TestUIRefusesStrangers(t *testing.T) {
 		return w
 	}
 	ok := "127.0.0.1:4724"
-	if w := do("GET", "/api/names", ok, "tok", ""); !strings.Contains(w.Body.String(), `"names":[]`) {
+	if w := do("GET", "/api/names", ok, "tok", ""); !strings.Contains(w.Body.String(), `"vars":[]`) {
 		t.Fatal("an empty list must be [], got", w.Body)
 	}
 	if w := do("PUT", "/api/var", ok, "tok", `{"name":"A","value":"secret"}`); w.Code != http.StatusOK {

@@ -21,7 +21,7 @@ textarea{resize:vertical}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
 #cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
-#name{flex:1 1 180px}#value{flex:3 1 260px}#filter{width:100%;margin-bottom:12px}
+#name{flex:1 1 180px}#value{flex:3 1 260px}#folder{flex:1 1 400px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
 button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
 button.bad{color:var(--bad)}
@@ -56,9 +56,10 @@ button:disabled{opacity:.5;cursor:default}
 <input id="name" placeholder="NAME" aria-label="Name" required spellcheck="false" autocapitalize="off">
 <input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
 <button type="button" id="peek">Show</button>
+<input id="folder" placeholder="full path of its folder (optional, empty is shared)" aria-label="Folder" spellcheck="false" autocapitalize="off">
 <button class="main" id="save">Add</button>
 </form>
-<input id="filter" placeholder="Filter by name" aria-label="Filter by name">
+<input id="filter" placeholder="Filter by name or folder" aria-label="Filter by name or folder">
 <div class="card" id="list"></div>
 </section>
 <section id="cmds" hidden>
@@ -87,7 +88,7 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1);
-let names = [];
+let vars = []; // {name, dir}, where dir is '' for a shared variable
 
 async function api(method, url, body) {
   const res = await fetch(url, {method, headers: {'X-Pai-Token': token}, body: body && JSON.stringify(body)});
@@ -97,7 +98,8 @@ async function api(method, url, body) {
 }
 function say(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'bad' : ''; }
 const fail = e => say(e.message, true);
-const value = async n => (await api('GET', '/api/value?name=' + encodeURIComponent(n))).value;
+const at = v => '?name=' + encodeURIComponent(v.name) + '&dir=' + encodeURIComponent(v.dir);
+const value = async v => (await api('GET', '/api/value' + at(v))).value;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -111,53 +113,65 @@ function button(text, onclick, cls) {
   b.onclick = () => Promise.resolve(onclick(b)).catch(fail);
   return b;
 }
-async function copy(name) {
-  const text = value(name);
+async function copy(v) {
+  const text = value(v);
   // Safari only allows a copy that starts inside the click.
   if (window.ClipboardItem) {
     await navigator.clipboard.write([new ClipboardItem({'text/plain': text.then(t => new Blob([t], {type: 'text/plain'}))})]);
   } else {
     await navigator.clipboard.writeText(await text);
   }
-  say('Copied ' + name);
+  say('Copied ' + v.name + (v.dir ? ' in ' + v.dir : ''));
 }
 function render() {
   const q = plain($('filter').value).toLowerCase();
-  const shown = names.filter(n => n.toLowerCase().includes(q));
-  $('list').replaceChildren(...shown.map(n => {
+  const shown = vars.filter(x => [x.name, x.dir].join(' ').toLowerCase().includes(q));
+  $('list').replaceChildren(...shown.map(x => {
     const row = el('div', 'row'), who = el('div', 'who'), v = el('div', 'v', '••••••••'), acts = el('div', 'acts');
-    who.append(el('div', 'n', n), v);
+    const title = el('div', 'n', x.name), where = x.dir ? ' in ' + x.dir : '';
+    if (x.dir) title.append(' ', el('span', 'v', 'in ' + x.dir));
+    who.append(title, v);
     let open = false;
     acts.append(
       button('Show', async b => {
-        v.textContent = open ? '••••••••' : await value(n);
+        v.textContent = open ? '••••••••' : await value(x);
         open = !open;
         b.textContent = open ? 'Hide' : 'Show';
       }),
-      button('Copy', () => copy(n)),
+      button('Copy', () => copy(x)),
       button('Edit', async () => {
-        $('name').value = n;
-        $('value').value = await value(n);
+        const now = await value(x);
+        $('name').value = x.name;
+        $('folder').value = x.dir;
+        $('value').value = now;
         sync();
         $('value').focus();
         scrollTo(0, 0);
       }),
       button('Delete', async () => {
-        if (!confirm('Delete ' + n + '?')) return;
-        await api('DELETE', '/api/var?name=' + encodeURIComponent(n));
+        if (!confirm('Delete ' + x.name + where + '?')) return;
+        await api('DELETE', '/api/var' + at(x));
         await load();
-        say('Deleted ' + n);
+        say('Deleted ' + x.name + where);
       }, 'bad'));
     row.append(who, acts);
     return row;
   }));
-  if (!shown.length) $('list').textContent = names.length ? 'No name matches.' : 'Nothing yet. Add your first variable above.';
+  if (!shown.length) $('list').textContent = vars.length ? 'No variable matches.' : 'Nothing yet. Add your first variable above.';
 }
 const plain = name => name.trim().replace(/^env:/, ''); // Keel writes env:NAME
-function sync() { $('save').textContent = names.includes(plain($('name').value)) ? 'Update' : 'Add'; }
+// The folder as typed, less stray spaces and a closing "/". One that is listed stays as it is.
+function folder() {
+  const typed = $('folder').value;
+  return vars.some(v => v.dir === typed) ? typed : typed.trim().replace(/(.)\/+$/, '$1');
+}
+function sync() {
+  const name = plain($('name').value), dir = folder();
+  $('save').textContent = vars.some(v => v.name === name && v.dir === dir) ? 'Update' : 'Add';
+}
 async function load() {
   const out = await api('GET', '/api/names');
-  names = out.names;
+  vars = out.vars;
   $('path').textContent = out.path;
   render();
   sync();
@@ -165,12 +179,12 @@ async function load() {
 $('form').onsubmit = async e => {
   e.preventDefault();
   try {
-    const {name} = await api('PUT', '/api/var', {name: $('name').value, value: $('value').value});
+    const {name, dir} = await api('PUT', '/api/var', {name: $('name').value, dir: folder(), value: $('value').value});
     $('form').reset();
     $('value').type = 'password';
     $('peek').textContent = 'Show';
     await load();
-    say('Saved ' + name + '. In Keel, name it env:' + name);
+    say('Saved ' + name + (dir ? ' in ' + dir : '') + '. In Keel, name it env:' + name);
   } catch (err) { fail(err); }
 };
 $('peek').onclick = () => {
@@ -178,7 +192,7 @@ $('peek').onclick = () => {
   $('value').type = hidden ? 'text' : 'password';
   $('peek').textContent = hidden ? 'Hide' : 'Show';
 };
-$('name').oninput = sync;
+$('name').oninput = $('folder').oninput = sync;
 $('filter').oninput = render;
 const post = (url, body) => api('POST', url, body);
 const q = n => '?name=' + encodeURIComponent(n);
