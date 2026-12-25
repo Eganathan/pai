@@ -181,8 +181,12 @@ func (js *jobs) get(name string) *job {
 	return js.m[name]
 }
 
-func (js *jobs) start(s Store, name string) error {
+func (js *jobs) start(s Store, name string, values map[string]string) error {
 	c, err := s.Command(name)
+	if err != nil {
+		return err
+	}
+	c, given, err := c.fill(values)
 	if err != nil {
 		return err
 	}
@@ -199,7 +203,7 @@ func (js *jobs) start(s Store, name string) error {
 	}
 	j := &job{running: true, done: make(chan struct{})}
 	j.proc = exec.Command("sh", "-c", c.script())
-	j.proc.Dir, j.proc.Env, j.proc.Stdout, j.proc.Stderr = c.Dir, env, j, j
+	j.proc.Dir, j.proc.Env, j.proc.Stdout, j.proc.Stderr = c.Dir, append(env, given...), j, j
 	j.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so Stop reaches its children
 	j.proc.WaitDelay = 2 * time.Second
 	if err := j.proc.Start(); err != nil {

@@ -30,9 +30,10 @@ Variables, kept in one file:
   pai restore FILE      bring them back; shows the names and asks first
 
 Actions, which are commands saved under a name (buttons in pai ui):
-  pai cmd add NAME -- COMMAND   save one (runs in this folder, or --dir)
+  pai cmd add NAME -- COMMAND   save one (runs in this folder, --dir FOLDER or --anywhere)
   pai cmd ls | rm NAME
-  pai do NAME [ARGS]            run it
+  pai do NAME [ARGS]            run it; {{name}} and {{name=default}} take the ARGS
+  eval "$(pai shell zsh)"       then type the names on their own (or bash)
 
 Ports:
   pai ports                     what is listening, and from which folder
@@ -135,6 +136,8 @@ func run(args []string) error {
 		return cmdRestore(s, rest)
 	case cmd == "cmd":
 		return cmdCommand(s, rest)
+	case cmd == "shell":
+		return cmdShell(s, rest)
 	case cmd == "do":
 		return cmdDo(s, rest)
 	case cmd == "ports":
@@ -225,6 +228,19 @@ func readHidden(prompt string) (string, error) {
 		return "", errors.New("nothing typed, so nothing done")
 	}
 	return v, nil
+}
+
+// ask takes one line on a terminal, shown as it is typed.
+func ask(prompt string) (string, error) {
+	if !isTerminal(os.Stdin) {
+		return "", errors.New("not a terminal")
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if line = strings.TrimRight(line, "\r\n"); line == "" && err == nil {
+		err = errors.New("nothing typed")
+	}
+	return line, err
 }
 
 // confirm asks a yes or no question; anything but y or yes is no.

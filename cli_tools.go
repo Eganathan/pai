@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,7 +14,7 @@ import (
 )
 
 func cmdCommand(s Store, args []string) error {
-	const help = "usage: pai cmd add NAME [--dir FOLDER] -- COMMAND | pai cmd ls | pai cmd rm NAME"
+	const help = "usage: pai cmd add NAME [--dir FOLDER | --anywhere] -- COMMAND | pai cmd ls | pai cmd rm NAME"
 	switch {
 	case len(args) == 1 && args[0] == "ls":
 		all, err := s.Commands()
@@ -21,7 +22,11 @@ func cmdCommand(s Store, args []string) error {
 			return err
 		}
 		for _, n := range sortedKeys(all) {
-			fmt.Printf("%s\t%s\t(%s)\n", n, all[n].Line, all[n].Dir)
+			dir := all[n].Dir
+			if dir == "" {
+				dir = "wherever you are"
+			}
+			fmt.Printf("%s\t%s\t(%s)\n", n, all[n].Line, dir)
 		}
 	case len(args) == 2 && args[0] == "rm":
 		return s.DeleteCommand(args[1])
@@ -32,6 +37,7 @@ func cmdCommand(s Store, args []string) error {
 		}
 		f := flag.NewFlagSet("cmd add", flag.ContinueOnError)
 		dir := f.String("dir", wd, "folder to run in")
+		anywhere := f.Bool("anywhere", false, "run in the folder you are in at the time")
 		if err := f.Parse(args[2:]); err != nil {
 			return err
 		}
@@ -42,6 +48,12 @@ func cmdCommand(s Store, args []string) error {
 		if len(words) == 0 {
 			return errors.New(help)
 		}
+		folder := ""
+		if !*anywhere {
+			if folder, err = filepath.Abs(*dir); err != nil {
+				return err
+			}
+		}
 		// One argument is a shell line as written; several are quoted word by word.
 		line := words[0]
 		if len(words) > 1 {
@@ -51,10 +63,13 @@ func cmdCommand(s Store, args []string) error {
 			}
 			line = strings.Join(quoted, " ")
 		}
-		if err := s.SaveCommand(args[1], Command{line, *dir}); err != nil {
+		if err := s.SaveCommand(args[1], Command{line, folder}); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "saved", args[1])
+		if warning := hides(args[1]); warning != "" {
+			fmt.Fprintln(os.Stderr, "note:", warning)
+		}
 	default:
 		return errors.New(help)
 	}
@@ -67,6 +82,22 @@ func cmdDo(s Store, args []string) error {
 		return errors.New("usage: pai do NAME [ARGS...]")
 	}
 	c, err := s.Command(args[0])
+	if err != nil {
+		return err
+	}
+	// Words fill the parameters in order; the rest are added at the end.
+	extra := args[1:]
+	values := map[string]string{}
+	for _, p := range c.params() {
+		if len(extra) > 0 {
+			values[p.Name], extra = extra[0], extra[1:]
+		} else if p.Required {
+			if values[p.Name], err = ask(p.Name + ": "); err != nil {
+				return fmt.Errorf("%s needs a value for %s", args[0], p.Name)
+			}
+		}
+	}
+	c, given, err := c.fill(values)
 	if err != nil {
 		return err
 	}
@@ -84,10 +115,22 @@ func cmdDo(s Store, args []string) error {
 		return err
 	}
 	line := c.script()
-	if len(args) > 1 {
+	if len(extra) > 0 {
 		line += ` "$@"`
 	}
-	return syscall.Exec(sh, append([]string{"sh", "-c", line, args[0]}, args[1:]...), env)
+	return syscall.Exec(sh, append([]string{"sh", "-c", line, args[0]}, extra...), append(env, given...))
+}
+
+func cmdShell(s Store, args []string) error {
+	if len(args) != 1 || (args[0] != "zsh" && args[0] != "bash") {
+		return errors.New("usage: eval \"$(pai shell zsh)\" (or bash), as a line in ~/.zshrc or ~/.bashrc")
+	}
+	all, err := s.Commands()
+	if err != nil {
+		return err
+	}
+	fmt.Print(shellFunctions(all))
+	return nil
 }
 
 func cmdPorts(args []string) error {

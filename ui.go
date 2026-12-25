@@ -103,7 +103,7 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		}
 		list := []map[string]any{}
 		for _, n := range sortedKeys(all) {
-			item := map[string]any{"name": n, "command": all[n].Line, "dir": all[n].Dir, "running": false, "status": "", "output": ""}
+			item := map[string]any{"name": n, "command": all[n].Line, "dir": all[n].Dir, "params": all[n].params(), "running": false, "status": "", "output": ""}
 			if j := running.get(n); j != nil {
 				item["running"], item["status"], item["output"] = j.state()
 			}
@@ -120,7 +120,7 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		if err := decode(w, r, &in); err != nil {
 			return nil, err
 		}
-		return ok, s.SaveCommand(in.Name, in.Command)
+		return map[string]string{"note": hides(in.Name)}, s.SaveCommand(in.Name, in.Command)
 	})
 	api("DELETE /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		if j := running.get(name(r)); j != nil {
@@ -131,7 +131,11 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		return ok, s.DeleteCommand(name(r))
 	})
 	api("POST /api/command/run", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		return ok, running.start(s, name(r))
+		var values map[string]string
+		if err := decode(w, r, &values); err != nil {
+			return nil, err
+		}
+		return ok, running.start(s, name(r), values)
 	})
 	api("POST /api/command/stop", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		return ok, running.stop(name(r))

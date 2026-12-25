@@ -17,9 +17,9 @@ h1{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:28px;line-h
 form{display:flex;gap:8px;flex-wrap:wrap}
 input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
 input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
-textarea{resize:vertical}#cline+#cdir{align-self:flex-start}
+textarea{resize:vertical}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
-#cname{flex:1 1 140px}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
+#cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
 #name{flex:1 1 180px}#value{flex:3 1 260px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
@@ -35,6 +35,8 @@ button.bad{color:var(--bad)}
 .port{flex:0 0 58px;font:700 17px ui-monospace,monospace;color:var(--accent)}
 .press{flex:0 1 auto;min-width:104px;max-width:100%;text-align:left;overflow-wrap:anywhere}.state{color:var(--ink)}#clist .who{flex-basis:200px}
 [hidden]{display:none!important}
+dialog{width:min(420px,calc(100vw - 32px));background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}dialog::backdrop{background:#0008}
+h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px}#chelp{flex-basis:100%;margin:0}
 .acts{display:flex;gap:6px}
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
@@ -64,11 +66,18 @@ button:disabled{opacity:.5;cursor:default}
 <form class="card" id="cform" autocomplete="off" hidden>
 <input id="cname" placeholder="name, e.g. web" aria-label="Action name" required spellcheck="false" autocapitalize="off">
 <textarea id="cline" rows="3" placeholder="command or script, e.g. npm run dev (one step per line)" aria-label="Command or script" required spellcheck="false" autocapitalize="off"></textarea>
+<p class="v" id="chelp">Write {{name}}, or {{name=default}}, for a part to be asked for each time.</p>
 <input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
 <button class="main">Save</button>
 <button type="button" id="ccancel">Cancel</button>
 </form>
 <div class="card" id="clist"></div>
+<dialog id="pdialog" aria-labelledby="ptitle"><form id="pform" autocomplete="off">
+<h2 id="ptitle"></h2>
+<div id="pfields"></div>
+<button class="main">Run</button>
+<button type="button" id="pcancel">Cancel</button>
+</form></dialog>
 </section>
 <section id="ports" hidden>
 <div class="bar"><input id="pfilter" placeholder="Filter by port, program or folder" aria-label="Filter ports"><button type="button" id="refresh">Refresh</button></div>
@@ -186,10 +195,32 @@ function editAction(c) {
   $(c.name ? 'cline' : 'cname').focus();
 }
 const newAction = () => editAction({name: '', command: '', dir: ''});
-async function runAction(c) {
+async function runAction(c, values = {}) {
   opened.add(c.name);
-  await post('/api/command/run' + q(c.name));
+  await post('/api/command/run' + q(c.name), values);
+  say('');
   await actions();
+}
+// An action with {{parameters}} asks for them first.
+function askThenRun(c) {
+  const fields = c.params.map(p => {
+    const label = el('label', '', p.name), input = el('input');
+    input.required = p.required;
+    input.placeholder = p.required ? '' : p.default || 'optional';
+    input.spellcheck = false;
+    label.append(input);
+    return input;
+  });
+  $('ptitle').textContent = 'Run ' + c.name;
+  $('pfields').replaceChildren(...fields.map(f => f.parentNode));
+  $('pform').onsubmit = e => {
+    e.preventDefault();
+    $('pdialog').close();
+    // An empty optional field means the default.
+    const given = c.params.map((p, i) => [p.name, fields[i].value]).filter(([, v]) => v !== '');
+    runAction(c, Object.fromEntries(given)).catch(fail);
+  };
+  $('pdialog').showModal();
 }
 async function actions() {
   const {commands: all, here} = await api('GET', '/api/commands');
@@ -198,7 +229,7 @@ async function actions() {
     const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
     const press = c.running
       ? button('\u25a0 Stop ' + c.name, async () => { await post('/api/command/stop' + q(c.name)); await actions(); }, 'press bad')
-      : button('\u25b6 ' + c.name, () => runAction(c), 'press main');
+      : button('\u25b6 ' + c.name, () => c.params.length ? askThenRun(c) : runAction(c), 'press main');
     press.setAttribute('aria-label', (c.running ? 'Stop ' : 'Run ') + c.name);
     who.append(el('div', 'v steps', c.command), el('div', 'v', 'in ' + (c.dir || here)));
     if (c.running || c.status) who.append(el('div', 'v state', c.running ? 'running' : c.status));
@@ -284,16 +315,17 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.da
 $('pfilter').oninput = drawPorts;
 $('refresh').onclick = () => ports().catch(fail);
 $('cnew').onclick = newAction;
+$('pcancel').onclick = () => $('pdialog').close();
 $('ccancel').onclick = () => editAction(null);
 $('cform').onsubmit = async e => {
   e.preventDefault();
   const name = $('cname').value.trim();
   try {
-    await api('PUT', '/api/command', {name, command: $('cline').value, dir: $('cdir').value.trim()});
+    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: $('cdir').value.trim()});
     $('cform').reset();
     editAction(null);
     await actions();
-    say('Saved ' + name);
+    say('Saved ' + name + (note ? '. Note: ' + note : ''));
   } catch (err) { fail(err); }
 };
 

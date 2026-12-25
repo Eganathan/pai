@@ -27,10 +27,10 @@ func TestSavedCommandRunsWithVariablesAndStops(t *testing.T) {
 		t.Fatal("expected refusals")
 	}
 	js := &jobs{}
-	if err := js.start(s, "say"); err != nil {
+	if err := js.start(s, "say", nil); err != nil {
 		t.Fatal(err)
 	}
-	if js.start(s, "say") == nil {
+	if js.start(s, "say", nil) == nil {
 		t.Fatal("started twice")
 	}
 	for i := 0; ; i++ {
@@ -141,7 +141,7 @@ func TestStepsStopAtTheFirstFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := &jobs{}
-	if err := js.start(s, "steps"); err != nil {
+	if err := js.start(s, "steps", nil); err != nil {
 		t.Fatal(err)
 	}
 	<-js.get("steps").done

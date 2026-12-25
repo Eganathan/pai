@@ -37,12 +37,29 @@ An action is a command or script saved under a name. On the page it is a button.
 ```sh
 pai cmd add web -- npm run dev   # saved with this folder
 pai do web                       # run it from anywhere
+pai cmd add gs --anywhere -- git status          # runs in the folder you are in
+pai cmd add gc --anywhere -- 'git commit -am {{message}}'   # asks for the message
+pai do gc "fix the login"        # or give it
 pai cmd add ship -- $'go test ./...\ngo build'   # steps, one per line
 pai ports                        # what is listening, and from which folder
 pai ports stop 3000              # says so if it did not go; then add --force
 ```
 
 `pai ui` does the same. Make an action once, then press it to run, stop it, and read its output. Find a port by its number, program or folder, then open it or stop it. Actions started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
+
+### Parts that change
+
+`{{name}}` is asked for when you leave it out, and `{{name=default}}` uses its default. On the page a box asks for them. A value is always treated as text, never as shell code. Commands that read their text again (`eval`, `sh -c`, `ssh`) still need care.
+
+### Without typing `pai do`
+
+Add this line to the end of `~/.zshrc` (for bash, `~/.bashrc` and `pai shell bash`):
+
+```sh
+eval "$(pai shell zsh)"
+```
+
+A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you when a name would hide a command you already have.
 
 ## The file
 
