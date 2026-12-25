@@ -43,13 +43,40 @@ pai rm --dir ~/work/shop DATABASE_URL    # only that one
 ```
 
 - `pai run`, `export` and `get` go by the folder you are in. An action goes by the folder it was saved with, or the one it runs in when it has none.
-- Where a name is in more than one place, the nearest folder wins, then its parents, then the shared one. A symlink to a folder counts as that folder.
+- Where a name is in more than one place, the nearest folder wins, then its parents, then the [profile](#profiles), then the shared one. A symlink to a folder counts as that folder.
 - `set` and `rm` without `--dir` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
 - pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
 - **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
 - The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded), or pick it with [Choose…](#picking-a-folder-on-the-page); leave it empty for a shared variable.
 
 This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
+
+## Profiles
+
+A profile is a named set of variables and actions, such as `work`, that goes on top of the shared ones. Switch to one, or tie it to a folder. If you never make one, nothing changes.
+
+```sh
+pai profile add work
+pai set --profile work API_TOKEN              # work's own; asks for the value
+pai cmd add deploy --profile work --anywhere -- './deploy.sh'
+pai use work                                  # switch to it, in every terminal
+pai use default                               # back to the shared ones only
+pai profile tie work ~/work                   # always work inside ~/work
+pai profile                                   # lists them; * marks the one that applies here
+pai profile untie ~/work
+pai rm --profile work API_TOKEN               # only work's
+pai cmd rm --profile work deploy              # only work's
+pai profile rm work                           # names what will be lost, then asks
+```
+
+- A name has small letters, digits, `-` and `_`. `default` means no profile.
+- **Which profile applies:** the nearest tied folder decides for everything inside it, whatever `pai use` says. A folder tied to `default` uses none. Where no folder is tied, `pai use` decides. A symlink to a folder counts as that folder.
+- **Variables:** the nearest folder's wins, then the profile's, then the shared one. They go by the folder they are for, so an action saved with a folder gets that folder's profile.
+- **Actions:** `do`, `show`, the search and `cmd ls` show the shared ones with the profile's on top, so a profile's action replaces a shared one of the same name. They go by the folder you call `pai` in. `cmd ls --json` adds `"profile"` to each action that comes from one.
+- `set`, `rm`, `cmd add` and `cmd rm` touch a profile only with `--profile`. A variable belongs to a folder or to a profile, not both.
+- `pai ls` lists every variable, a profile's with its name. When a profile applies, `ls`, `cmd ls` and `run` also write `profile: NAME` on stderr.
+- `pai shell` defines the names of every profile's actions. One typed where its profile does not apply says it is not set.
+- The page (`pai ui`) does not show profiles yet. It lists and changes shared and folder variables and shared actions. An action run from it still gets the variables of the profile that applies in its folder.
 
 ### Picking a folder on the page
 
@@ -123,16 +150,20 @@ A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you
 
 ## The file
 
-`~/.config/pai/env` (or `PAI_FILE`), readable only by you. Each line is `NAME=value`, or `NAME@/absolute/folder=value` for a folder's variable, and the value is everything after the first `=`, taken literally. Don't `source` this file: use `pai export` or `pai run`, which quote correctly.
+`~/.config/pai/env` (or `PAI_FILE`), readable only by you. Each line is `NAME=value`, `NAME@/absolute/folder=value` for a folder's variable, or `NAME@+work=value` for the profile `work`'s, and the value is everything after the first `=`, taken literally. Don't `source` this file: use `pai export` or `pai run`, which quote correctly.
+
+Beside it, `commands.json` keeps the shared actions, and `profiles.json` the profile in use, each profile's actions and the tied folders. A version of pai without profiles ignores their variables and keeps the lines.
 
 It is **not encrypted**. Anything running as your user can read it.
 
 ## Backup
 
 ```sh
-pai backup ~/pai.backup          # variables (folders' ones too) and actions, in one encrypted file
+pai backup ~/pai.backup          # variables, actions, profiles and tied folders, in one encrypted file
 pai restore ~/pai.backup         # shows the names it would add or replace, then asks
 ```
+
+A restore does not change which profile is in use. A backup with profiles or tied folders is marked as version 2, and a pai without profiles says a newer pai made it; without them it stays version 1. Older backups still restore.
 
 Both ask for a passphrase, hidden. **A lost passphrase cannot be recovered**, and the backup cannot be opened without it. A restore never removes what you have. The file uses AES-256-GCM, with a key made from the passphrase by PBKDF2-SHA256 (600,000 rounds).
 

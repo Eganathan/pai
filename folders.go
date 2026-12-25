@@ -84,8 +84,8 @@ func listFolders(path string, hidden bool) (folderList, error) {
 	return list, nil
 }
 
-// usedFolders are the folders of variables and actions that are still there,
-// each once. A file that cannot be read adds none: the page says so elsewhere,
+// usedFolders are the folders of variables and actions, and those tied to a
+// profile, that are still there, each once. A file that cannot be read adds none: the page says so elsewhere,
 // and the picker still works.
 func (s Store) usedFolders() []string {
 	var dirs []string
@@ -97,6 +97,15 @@ func (s Store) usedFolders() []string {
 	commands, _ := s.Commands()
 	for _, c := range commands {
 		dirs = append(dirs, c.Dir)
+	}
+	p, _ := s.profiles()
+	for _, set := range p.Profiles {
+		for _, c := range set {
+			dirs = append(dirs, c.Dir)
+		}
+	}
+	for folder := range p.Ties {
+		dirs = append(dirs, folder)
 	}
 	used := []string{} // never nil, so an empty list reaches the page as []
 	for _, dir := range dirs {

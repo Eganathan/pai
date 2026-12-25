@@ -10,23 +10,54 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 // A backup file is this header, a salt, a nonce, then the content as JSON,
 // encrypted and authenticated with AES-256-GCM. The key is made from the
 // passphrase with PBKDF2-SHA256. A change to any of this needs a new number.
+//
+// Number 2 is a backup with profiles or tied folders: an older pai would drop
+// them without saying, so it says instead that a newer pai made the file.
 const (
-	backupHeader = "pai backup 1\n"
-	backupRounds = 600_000
-	saltSize     = 16
-	minPhrase    = 12
+	backupHeader  = "pai backup 1\n"
+	profileHeader = "pai backup 2\n" // as long as the first
+	backupRounds  = 600_000
+	saltSize      = 16
+	minPhrase     = 12
 )
 
 type backup struct {
-	Vars     map[string]string  `json:"vars"`
-	Commands map[string]Command `json:"commands"`
+	Vars     map[string]string             `json:"vars"`
+	Commands map[string]Command            `json:"commands"`
+	Profiles map[string]map[string]Command `json:"profiles,omitempty"` // each one's actions
+	Ties     map[string]string             `json:"ties,omitempty"`
+}
+
+// content is what a backup of s holds. Which profile is in use stays behind.
+func (s Store) content() (backup, error) {
+	var b backup
+	vars, err := s.everyVar()
+	if err != nil {
+		return b, err
+	}
+	commands, err := s.Commands()
+	if err != nil {
+		return b, err
+	}
+	p, err := s.profiles()
+	if err != nil {
+		return b, err
+	}
+	// Only what a restore accepts, whatever was written into the file by hand.
+	maps.DeleteFunc(p.Profiles, func(name string, _ map[string]Command) bool { return !isProfileName(name) })
+	maps.DeleteFunc(p.Ties, func(folder, name string) bool {
+		return !filepath.IsAbs(folder) || name != noProfile && !p.has(name)
+	})
+	return backup{Vars: vars, Commands: commands, Profiles: p.Profiles, Ties: p.Ties}, nil
 }
 
 func backupCipher(passphrase string, salt []byte) (cipher.AEAD, error) {
@@ -58,13 +89,17 @@ func (b backup) seal(passphrase string) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	head := append([]byte(backupHeader), salt...)
+	version := backupHeader
+	if len(b.Profiles)+len(b.Ties) > 0 {
+		version = profileHeader
+	}
+	head := append([]byte(version), salt...)
 	return gcm.Seal(append(head, nonce...), nonce, plain, head), nil
 }
 
 func openBackup(data []byte, passphrase string) (backup, error) {
 	var b backup
-	if !bytes.HasPrefix(data, []byte(backupHeader)) {
+	if !bytes.HasPrefix(data, []byte(backupHeader)) && !bytes.HasPrefix(data, []byte(profileHeader)) {
 		if bytes.HasPrefix(data, []byte("pai backup ")) {
 			return b, errors.New("this backup was made by a newer pai")
 		}
@@ -92,7 +127,7 @@ func openBackup(data []byte, passphrase string) (backup, error) {
 
 // compare lists what a restore would add and change, by name only.
 func (b backup) compare(s Store) (added, changed []string, err error) {
-	vars, err := s.All()
+	vars, err := s.keys() // every line, so a value that is replaced is never called new
 	if err != nil {
 		return nil, nil, err
 	}
@@ -100,50 +135,123 @@ func (b backup) compare(s Store) (added, changed []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, n := range sortedKeys(b.Vars) {
-		old, ok := vars[n]
+	p, err := s.profiles()
+	if err != nil {
+		return nil, nil, err
+	}
+	note := func(what string, there, same bool) {
+		if !there {
+			added = append(added, what)
+		} else if !same {
+			changed = append(changed, what)
+		}
+	}
+	for _, key := range sortedKeys(b.Vars) {
+		old, ok := vars[key]
 		for have, v := range vars {
-			if !ok && sameKey(have, n) { // the same folder, written another way
+			if !ok && sameKey(have, key) { // the same folder, written another way
 				old, ok = v, true
 			}
 		}
-		if !ok {
-			added = append(added, n)
-		} else if old != b.Vars[n] {
-			changed = append(changed, n)
+		what := key
+		if name, profile, profiled := splitProfileKey(key); profiled {
+			what = name + " (profile " + profile + ")"
 		}
+		note(what, ok, old == b.Vars[key])
 	}
 	for _, n := range sortedKeys(b.Commands) {
-		if old, ok := commands[n]; !ok {
-			added = append(added, "action "+n)
-		} else if old != b.Commands[n] {
-			changed = append(changed, "action "+n)
+		old, ok := commands[n]
+		note("action "+n, ok, old == b.Commands[n])
+	}
+	for _, profile := range sortedKeys(b.Profiles) {
+		note("profile "+profile, p.has(profile), true)
+		for _, n := range sortedKeys(b.Profiles[profile]) {
+			old, ok := p.Profiles[profile][n]
+			note("action "+n+" (profile "+profile+")", ok, old == b.Profiles[profile][n])
 		}
+	}
+	for _, folder := range sortedKeys(b.Ties) {
+		old, ok := "", false
+		for have, name := range p.Ties {
+			if sameFolder(have, folder) {
+				old, ok = name, true
+			}
+		}
+		note("tie of "+folder+" to "+b.Ties[folder], ok, old == b.Ties[folder])
 	}
 	return added, changed, nil
 }
 
-// restore adds and replaces; what is only here stays. A folder's variable is
-// restored even when this computer has no such folder yet.
-func (b backup) restore(s Store) error {
+// check refuses a backup with anything in it that pai would not have saved.
+func (b backup) check() error {
+	sets := []map[string]Command{b.Commands}
+	for profile, set := range b.Profiles {
+		if !isProfileName(profile) {
+			return fmt.Errorf("%q is not a profile name", profile)
+		}
+		sets = append(sets, set)
+	}
 	for key, v := range b.Vars {
-		name, _, ok := splitKey(key)
-		if !ok {
+		name, profile, profiled := splitProfileKey(key)
+		if profiled {
+			if _, there := b.Profiles[profile]; !there {
+				return fmt.Errorf("%s belongs to a profile that is not in the backup", name)
+			}
+		} else if n, _, ok := splitKey(key); ok {
+			name = n
+		} else {
 			name = key // refused below
 		}
 		if err := checkPair(name, v); err != nil {
 			return err
 		}
 	}
-	for n, c := range b.Commands {
-		if err := checkCommand(n, c); err != nil {
-			return err
+	for _, set := range sets {
+		for n, c := range set {
+			if err := checkCommand(n, c); err != nil {
+				return err
+			}
 		}
+	}
+	for folder, name := range b.Ties {
+		if _, there := b.Profiles[name]; !filepath.IsAbs(folder) || name != noProfile && !there {
+			return fmt.Errorf("the tie of %q to %q is not one pai can make", folder, name)
+		}
+	}
+	return nil
+}
+
+// restore adds and replaces; what is only here stays, and so does the profile in
+// use. A folder's variable is restored even when this computer has no such folder
+// yet. All of it is checked before anything is written.
+func (b backup) restore(s Store) error {
+	if err := b.check(); err != nil {
+		return err
 	}
 	if err := s.put(b.Vars); err != nil {
 		return err
 	}
-	return s.AddCommands(b.Commands)
+	if err := s.AddCommands(b.Commands); err != nil {
+		return err
+	}
+	if len(b.Profiles)+len(b.Ties) == 0 {
+		return nil
+	}
+	return s.editProfiles(func(p *profiles) error {
+		for profile, set := range b.Profiles {
+			if p.Profiles[profile] == nil {
+				p.Profiles[profile] = map[string]Command{}
+			}
+			for n, c := range set {
+				c.Description = oneLine(c.Description)
+				p.Profiles[profile][n] = c
+			}
+		}
+		for folder, name := range b.Ties {
+			p.tie(folder, name)
+		}
+		return nil
+	})
 }
 
 // writeNew writes a file only its owner can read, and replaces one only by force.
@@ -186,11 +294,7 @@ func cmdBackup(s Store, args []string) error {
 	if _, err := os.Lstat(files[0]); err == nil && !force {
 		return fmt.Errorf("%s is already there; add --force to replace it", files[0])
 	}
-	vars, err := s.All()
-	if err != nil {
-		return err
-	}
-	commands, err := s.Commands()
+	b, err := s.content()
 	if err != nil {
 		return err
 	}
@@ -209,14 +313,21 @@ func cmdBackup(s Store, args []string) error {
 	if phrase != again {
 		return errors.New("the two do not match, nothing written")
 	}
-	data, err := backup{vars, commands}.seal(phrase)
+	data, err := b.seal(phrase)
 	if err != nil {
 		return err
 	}
 	if err := writeNew(files[0], data, force); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "saved %d variables and %d actions to %s, encrypted\n", len(vars), len(commands), files[0])
+	actions, with := len(b.Commands), ""
+	for _, set := range b.Profiles {
+		actions += len(set)
+	}
+	if len(b.Profiles) > 0 {
+		with = " and the profiles " + strings.Join(sortedKeys(b.Profiles), ", ")
+	}
+	fmt.Fprintf(os.Stderr, "saved %d variables and %d actions%s to %s, encrypted\n", len(b.Vars), actions, with, files[0])
 	return nil
 }
 

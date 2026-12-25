@@ -6,7 +6,7 @@ import (
 )
 
 func TestEveryCommandHasHelp(t *testing.T) {
-	for _, name := range []string{"set", "ls", "get", "rm", "run", "export", "import", "backup", "restore", "cmd", "do", "show", "agent", "shell", "ports", "ui", "path", "version"} {
+	for _, name := range []string{"set", "ls", "get", "rm", "run", "export", "import", "backup", "restore", "use", "profile", "cmd", "do", "show", "agent", "shell", "ports", "ui", "path", "version"} {
 		for _, args := range [][]string{{name, "--help"}, {name, "-h"}, {"help", name}} {
 			text, ok := helpFor(args)
 			if !ok || !strings.Contains(text, "pai "+name) {

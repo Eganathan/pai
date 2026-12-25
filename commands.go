@@ -88,22 +88,56 @@ func (s Store) AddCommands(add map[string]Command) error {
 	})
 }
 
-func (s Store) SaveCommand(name string, c Command) error {
+// SaveCommand adds or replaces a shared command.
+func (s Store) SaveCommand(name string, c Command) error { return s.saveCommand("", name, c) }
+
+// saveCommand saves into a profile's commands, or with "" into the shared ones.
+func (s Store) saveCommand(profile, name string, c Command) error {
 	if c.Dir != "" {
 		if info, err := os.Stat(c.Dir); err != nil || !info.IsDir() {
 			return fmt.Errorf("%s is not a folder", c.Dir)
 		}
 	}
-	return s.AddCommands(map[string]Command{name: c})
+	if profile == "" {
+		return s.AddCommands(map[string]Command{name: c})
+	}
+	if err := checkCommand(name, c); err != nil {
+		return err
+	}
+	c.Description = oneLine(c.Description)
+	return s.editProfileCommands(profile, func(all map[string]Command) error {
+		all[name] = c
+		return nil
+	})
 }
 
-func (s Store) DeleteCommand(name string) error {
-	return s.editCommands(func(all map[string]Command) error {
+// DeleteCommand removes a shared command.
+func (s Store) DeleteCommand(name string) error { return s.deleteCommand("", name) }
+
+func (s Store) deleteCommand(profile, name string) error {
+	change := func(all map[string]Command) error {
 		if _, ok := all[name]; !ok {
 			return fmt.Errorf("%s: %w", name, errNotFound)
 		}
 		delete(all, name)
 		return nil
+	}
+	if profile == "" {
+		return s.editCommands(change)
+	}
+	return s.editProfileCommands(profile, change)
+}
+
+// editProfileCommands changes one profile's commands.
+func (s Store) editProfileCommands(profile string, change func(map[string]Command) error) error {
+	return s.editProfiles(func(p *profiles) error {
+		if err := p.check(profile); err != nil {
+			return err
+		}
+		if p.Profiles[profile] == nil {
+			p.Profiles[profile] = map[string]Command{}
+		}
+		return change(p.Profiles[profile])
 	})
 }
 

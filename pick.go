@@ -29,7 +29,7 @@ func search() (searched bool, err error) {
 		return false, nil
 	}
 	s := Store{path}
-	all, err := s.Commands()
+	all, _, err := s.CommandsFor(currentDir())
 	if err != nil || len(all) == 0 {
 		return err != nil, err
 	}
@@ -128,7 +128,7 @@ func cmdShow(s Store, args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: pai show NAME [ARGS...]")
 	}
-	c, err := s.Command(args[0])
+	c, err := s.CommandFor(currentDir(), args[0])
 	if err != nil {
 		return err
 	}

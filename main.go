@@ -44,6 +44,12 @@ Actions, which are commands saved under a name (buttons in pai ui):
   pai agent                     how an AI agent finds and runs them
   eval "$(pai shell zsh)"       then type the names on their own (or bash)
 
+Profiles, each with variables and actions of its own on top of the shared ones:
+  pai profile add NAME          make one; fill it with --profile NAME on set and cmd add
+  pai use NAME                  switch to it; pai use default goes back
+  pai profile tie NAME [FOLDER] always use it in a folder (untie [FOLDER] ends that)
+  pai profile                   list them; pai profile rm NAME deletes one, after asking
+
 Ports:
   pai ports                     what is listening, and from which folder
   pai ports stop PORT [--force]
@@ -78,10 +84,31 @@ func run(args []string) error {
 	}
 	s := Store{path}
 	cmd, rest := args[0], args[1:]
-	// `set` and `rm` take --dir FOLDER to work on that folder's variable.
+	// `set` and `rm` take --dir FOLDER to work on that folder's variable, or
+	// --profile NAME to work on that profile's.
 	dir, inFolder := "", false
-	if (cmd == "set" || cmd == "rm") && len(rest) == 3 && rest[0] == "--dir" {
-		dir, inFolder, rest = rest[1], true, rest[2:]
+	profile, inProfile := "", false
+	for (cmd == "set" || cmd == "rm") && len(rest) >= 3 {
+		if rest[0] == "--dir" && !inFolder {
+			dir, inFolder = rest[1], true
+		} else if rest[0] == "--profile" && !inProfile {
+			profile, inProfile = rest[1], true
+		} else {
+			break
+		}
+		rest = rest[2:]
+	}
+	if inFolder && inProfile {
+		return errors.New("a variable belongs to a folder or to a profile: give --dir or --profile, not both")
+	}
+	if inProfile { // refused before a value is asked for
+		p, err := s.profiles()
+		if err != nil {
+			return err
+		}
+		if err := p.check(profile); err != nil {
+			return err
+		}
 	}
 	if (cmd == "set" || cmd == "get" || cmd == "rm") && len(rest) == 1 {
 		name, err := plainName(rest[0])
@@ -91,7 +118,7 @@ func run(args []string) error {
 		rest = []string{name}
 	}
 	switch {
-	case (cmd == "set" || cmd == "rm") && len(rest) == 1 && rest[0] == "--dir":
+	case (cmd == "set" || cmd == "rm") && len(rest) == 1 && (rest[0] == "--dir" || rest[0] == "--profile"):
 		return fmt.Errorf("that is not how it is used:\n\n%s", helps[cmd])
 	case cmd == "set" && len(rest) == 1:
 		if !nameRe.MatchString(rest[0]) {
@@ -104,13 +131,19 @@ func run(args []string) error {
 			}
 			after = " for " + realPath(dir)
 		}
+		if inProfile {
+			after = " for profile " + profile
+		}
 		value, err := readValue(rest[0])
 		if err != nil {
 			return err
 		}
-		if inFolder {
+		switch {
+		case inFolder:
 			err = s.SetIn(dir, rest[0], value)
-		} else {
+		case inProfile:
+			err = s.SetProfile(profile, rest[0], value)
+		default:
 			err = s.Set(map[string]string{rest[0]: value})
 		}
 		if err != nil {
@@ -118,7 +151,7 @@ func run(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "saved %s%s\n", rest[0], after)
 	case cmd == "set":
-		return fmt.Errorf("usage: pai set [--dir FOLDER] NAME (the value is asked for, so it stays out of your shell history)")
+		return fmt.Errorf("usage: pai set [--dir FOLDER | --profile NAME] NAME (the value is asked for, so it stays out of your shell history)")
 	case cmd == "ls" && len(rest) == 0:
 		return listNames(s)
 	case cmd == "get" && len(rest) == 1:
@@ -133,6 +166,13 @@ func run(args []string) error {
 				return err
 			}
 			fmt.Fprintln(os.Stderr, "deleted", rest[0], "from", realPath(dir))
+			break
+		}
+		if inProfile {
+			if err := s.DeleteProfile(profile, rest[0]); err != nil {
+				return err
+			}
+			fmt.Fprintln(os.Stderr, "deleted", rest[0], "from profile", profile)
 			break
 		}
 		if err := s.Delete(rest[0]); err != nil {
@@ -172,6 +212,10 @@ func run(args []string) error {
 		return cmdBackup(s, rest)
 	case cmd == "restore":
 		return cmdRestore(s, rest)
+	case cmd == "use":
+		return cmdUse(s, rest)
+	case cmd == "profile":
+		return cmdProfile(s, rest)
 	case cmd == "cmd":
 		return cmdCommand(s, rest)
 	case cmd == "shell":
@@ -203,23 +247,37 @@ func shellQuote(v string) string {
 }
 
 // listNames prints every variable in the file: a shared one by its name, a
-// folder's with the folder beside it.
+// folder's or a profile's with that beside it.
 func listNames(s Store) error {
-	vars, err := s.All()
+	vars, err := s.everyVar()
 	if err != nil {
 		return err
 	}
+	// apart gives a key's name, folder and profile.
+	apart := func(key string) (name, dir, profile string) {
+		if name, profile, ok := splitProfileKey(key); ok {
+			return name, "", profile
+		}
+		name, dir, _ = splitKey(key)
+		return name, dir, ""
+	}
 	keys := sortedKeys(vars)
 	slices.SortFunc(keys, func(a, b string) int {
-		an, ad, _ := splitKey(a)
-		bn, bd, _ := splitKey(b)
-		return cmp.Or(strings.Compare(an, bn), strings.Compare(ad, bd))
+		an, ad, ap := apart(a)
+		bn, bd, bp := apart(b)
+		return cmp.Or(strings.Compare(an, bn), strings.Compare(ad, bd), strings.Compare(ap, bp))
 	})
+	if err := s.sayProfile(); err != nil {
+		return err
+	}
 	for _, k := range keys {
-		if name, dir, _ := splitKey(k); dir == "" {
-			fmt.Println(name)
-		} else {
+		switch name, dir, profile := apart(k); {
+		case profile != "":
+			fmt.Printf("%s\t(profile %s)\n", name, profile)
+		case dir != "":
 			fmt.Printf("%s\t(%s)\n", name, dir)
+		default:
+			fmt.Println(name)
 		}
 	}
 	return nil
@@ -233,6 +291,9 @@ func runWith(s Store, argv []string) error {
 	}
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
+		return err
+	}
+	if err := s.sayProfile(); err != nil {
 		return err
 	}
 	return syscall.Exec(bin, argv, env)

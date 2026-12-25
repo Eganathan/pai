@@ -20,8 +20,9 @@ var errNotFound = errors.New("not set")
 // Store is one file of NAME=value lines. A value is everything after the first
 // "=", taken literally: no quoting, no escapes, no expansion.
 //
-// A line NAME@/folder=value belongs to that folder. What is before the "=" is
-// the variable's key: NAME for a shared one, else NAME@/folder.
+// A line NAME@/folder=value belongs to that folder, and NAME@+work=value to the
+// profile work. What is before the "=" is the variable's key: NAME for a shared
+// one, else NAME@/folder or NAME@+work.
 type Store struct{ Path string }
 
 func defaultPath() (string, error) {
@@ -56,7 +57,9 @@ func (s Store) lines() ([]string, error) {
 
 func parseLine(line string) (key, value string, ok bool) {
 	key, value, ok = strings.Cut(strings.TrimSuffix(line, "\r"), "=")
-	if _, _, valid := splitKey(key); !ok || !valid {
+	_, _, plain := splitKey(key)
+	_, _, profiled := splitProfileKey(key)
+	if !ok || !plain && !profiled {
 		return "", "", false
 	}
 	return key, value, true
@@ -69,9 +72,20 @@ func splitKey(key string) (name, dir string, ok bool) {
 	return name, dir, ok
 }
 
-// All returns every variable in the file by its key. A later line wins over an
-// earlier one.
+// All returns the shared variables and the folders' by their keys. Profiles'
+// ones are left out; everyVar has them too.
 func (s Store) All() (map[string]string, error) {
+	vars, err := s.keys()
+	maps.DeleteFunc(vars, func(key, _ string) bool {
+		_, _, ok := splitKey(key)
+		return !ok
+	})
+	return vars, err
+}
+
+// keys returns every line pai reads, by its key, whether or not its profile is
+// still there. A later line wins over an earlier one.
+func (s Store) keys() (map[string]string, error) {
 	lines, err := s.lines()
 	if err != nil {
 		return nil, err
@@ -86,40 +100,43 @@ func (s Store) All() (map[string]string, error) {
 }
 
 // For returns the variables that apply in a folder, by name: the shared ones,
-// then those of the folder and of its parents, where the nearest folder wins.
-// With "" only the shared ones apply. Folders are compared as the files they
-// are, so a symlink to a folder is that folder.
+// then those of its profile, then those of the folder and of its parents, where
+// the nearest folder wins. With "" no folder's apply. Folders are compared as the
+// files they are, so a symlink to a folder is that folder.
 func (s Store) For(dir string) (map[string]string, error) {
 	lines, err := s.lines()
 	if err != nil {
 		return nil, err
 	}
-	var above []os.FileInfo // the folder, then each parent up to the root
-	if dir != "" {
-		for at := realPath(dir); ; at = filepath.Dir(at) {
-			info, _ := os.Stat(at)
-			above = append(above, info)
-			if at == filepath.Dir(at) {
-				break
-			}
-		}
+	active, err := s.profileFor(dir)
+	if err != nil {
+		return nil, err
 	}
+	above := foldersUp(dir)
 	vars, from := map[string]string{}, map[string]int{}
 	for _, l := range lines {
 		key, v, ok := parseLine(l)
 		if !ok {
 			continue
 		}
-		name, folder, _ := splitKey(key)
-		far := len(above) // shared is farther than any folder
-		if folder != "" {
-			info, err := os.Stat(folder)
-			if err != nil {
+		name, profile, profiled := splitProfileKey(key)
+		far := len(above) + 1 // shared is the farthest, and a profile next to it
+		if profiled {
+			if profile != active {
 				continue
 			}
-			far = slices.IndexFunc(above, func(a os.FileInfo) bool { return a != nil && os.SameFile(a, info) })
-			if far < 0 {
-				continue
+			far = len(above)
+		} else {
+			var folder string
+			if name, folder, _ = splitKey(key); folder != "" {
+				info, err := os.Stat(folder)
+				if err != nil {
+					continue
+				}
+				far = slices.IndexFunc(above, func(a os.FileInfo) bool { return a != nil && os.SameFile(a, info) })
+				if far < 0 {
+					continue
+				}
 			}
 		}
 		if best, seen := from[name]; !seen || far <= best {
@@ -127,6 +144,21 @@ func (s Store) For(dir string) (map[string]string, error) {
 		}
 	}
 	return vars, nil
+}
+
+// foldersUp is a folder, then each parent up to the root, as the files they are,
+// with nil for one that is gone. There are none for "".
+func foldersUp(dir string) (above []os.FileInfo) {
+	if dir == "" {
+		return nil
+	}
+	for at := realPath(dir); ; at = filepath.Dir(at) {
+		info, _ := os.Stat(at)
+		above = append(above, info)
+		if at == filepath.Dir(at) {
+			return above
+		}
+	}
 }
 
 // currentDir is the folder pai was called in, or "" when there is none left.
@@ -192,22 +224,33 @@ func sameKey(a, b string) bool {
 	if a == b {
 		return true
 	}
-	an, ad, _ := splitKey(a)
-	bn, bd, _ := splitKey(b)
-	return an == bn && ad != "" && bd != "" && sameFolder(ad, bd)
+	an, ad, aok := splitKey(a)
+	bn, bd, bok := splitKey(b)
+	return aok && bok && an == bn && ad != "" && bd != "" && sameFolder(ad, bd)
 }
 
 // Names lists the shared variables.
 func (s Store) Names() ([]string, error) {
-	vars, err := s.For("")
+	vars, err := s.All()
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(vars, func(key, _ string) bool { return !nameRe.MatchString(key) })
 	return sortedKeys(vars), nil
 }
 
 // Get is the value of a shared variable.
-func (s Store) Get(name string) (string, error) { return s.GetFor("", name) }
+func (s Store) Get(name string) (string, error) {
+	vars, err := s.All()
+	if err != nil {
+		return "", err
+	}
+	v, ok := vars[name]
+	if !ok || !nameRe.MatchString(name) {
+		return "", fmt.Errorf("%s: %w", name, errNotFound)
+	}
+	return v, nil
+}
 
 // GetFor is the value a variable has in a folder.
 func (s Store) GetFor(dir, name string) (string, error) {
@@ -302,8 +345,8 @@ func (s Store) DeleteIn(dir, name string) error {
 		return errors.New("--dir needs a folder")
 	}
 	return s.remove(name+" in "+realPath(dir), func(key string) bool {
-		n, folder, _ := splitKey(key)
-		return n == name && folder != "" && sameFolder(folder, dir)
+		n, folder, ok := splitKey(key)
+		return ok && n == name && folder != "" && sameFolder(folder, dir)
 	})
 }
 
