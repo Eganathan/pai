@@ -1,0 +1,132 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// helps is what `pai help NAME` and `pai NAME --help` print.
+var helps = map[string]string{
+	"set": `pai set NAME
+
+Add or update a variable. The value is asked for and stays hidden, so it is not in your shell history.
+It can also be piped in:  pbpaste | pai set GITHUB_TOKEN
+
+NAME is letters, digits and _. Keel's way of writing it, env:NAME, works too.
+Give each use a name of its own to keep them apart: GITHUB_TOKEN_KEEL, GITHUB_TOKEN_WORK.`,
+	"ls":  "pai ls\n\nList the names of your variables. Values are never shown.",
+	"get": "pai get NAME\n\nPrint the value of one variable.",
+	"rm":  "pai rm NAME\n\nDelete one variable.",
+	"run": `pai run -- COMMAND [ARGS]
+
+Run a command with all your variables set.
+  pai run -- ./deploy.sh`,
+	"export": `eval "$(pai export)"
+
+Load all your variables into the shell you are in.`,
+	"import": `pai import FILE
+pai import --aliasly [FILE]
+
+The first copies the variables of a .env file. A name you have already gets the new value.
+The second copies aliases from aliasly: it shows them and asks first, and leaves aliasly's own file as it is.`,
+	"backup": `pai backup FILE [--force]
+
+Save your variables and actions in one encrypted file. It asks for a passphrase of at least 12 characters.
+Without the passphrase nobody can open the file, you included.
+--force replaces a FILE that exists.`,
+	"restore": `pai restore FILE
+
+Bring variables and actions back from a backup. It shows the names it would add or change, and asks first.
+Nothing you have is removed.`,
+	"cmd": `pai cmd add NAME [--dir FOLDER | --anywhere] -- COMMAND
+pai cmd ls
+pai cmd rm NAME
+
+Save a command under a short name. In pai ui it is a button.
+It runs in the folder you are in now, in FOLDER, or with --anywhere in the folder you call it from.
+{{name}} asks for a value, {{name=default}} has one. Use '...' so that your shell leaves them alone:
+  pai cmd add --anywhere gc -- 'git commit -am {{message}}'
+  pai do gc "fix login"
+To type gc on its own, see: pai help shell`,
+	"do": `pai do NAME [ARGS]
+
+Run a saved command. ARGS fill its {{names}} in order; one you leave out is asked for.
+See what there is with: pai cmd ls`,
+	"shell": `eval "$(pai shell zsh)"
+eval "$(pai shell bash)"
+
+Lets you type the names of your saved commands on their own. Add the line for your shell to the end of
+~/.zshrc or ~/.bashrc and open a new terminal. A command you add later needs a new terminal too.`,
+	"ports": `pai ports
+pai ports stop PORT [--force]
+
+Show what is listening on this computer, and from which folder it was started; stop one.
+--force is for a program that did not stop when asked.`,
+	"ui": `pai ui [--port N] [--no-open]
+
+Variables, actions and ports in the browser. It is open to this computer only, with a new link at each start.
+--port N    another port (default 4724; 0 takes any free one)
+--no-open   only print the link
+
+On a server (a VPS) the link does not open by itself, because the page is not on the internet:
+  1. On the server:         pai ui --no-open
+  2. On your own computer:  ssh -L 4724:127.0.0.1:4724 you@your-server
+     Leave that terminal open.
+  3. Open the link that step 1 printed, in the browser of your own computer.
+Everything also works without the page: pai help`,
+	"path":    "pai path\n\nPrint where your variables are kept. Set PAI_FILE to use another file.",
+	"version": "pai version\n\nPrint which build this is.",
+}
+
+// helpFor is the help a command line asks for, if it asks for any. What follows `run`, `do NAME` or `--` belongs to
+// the command being run and is left alone.
+func helpFor(args []string) (string, bool) {
+	if len(args) == 0 {
+		return usage, true
+	}
+	name := args[0]
+	if name == "help" || name == "-h" || name == "--help" {
+		if len(args) == 1 {
+			return usage, true
+		}
+		if text, ok := helps[args[1]]; ok {
+			return text + "\n", true
+		}
+		return fmt.Sprintf("There is no command %q.\n\n%s", args[1], usage), true
+	}
+	text, known := helps[name]
+	if !known {
+		return "", false
+	}
+	for i, a := range args[1:] {
+		if a == "--" || ((name == "run" || name == "do") && i > 0) {
+			return "", false
+		}
+		if a == "--help" || a == "-h" {
+			return text + "\n", true
+		}
+	}
+	return "", false
+}
+
+// overSSH says how to open a page of this machine on the computer the person sits at, or "" when that is this one.
+func overSSH(port int) string {
+	at := strings.Fields(os.Getenv("SSH_CONNECTION")) // client address, its port, this address, its port
+	if len(at) != 4 {
+		return ""
+	}
+	user, door := os.Getenv("USER"), ""
+	if user == "" {
+		user = "you"
+	}
+	if at[3] != "22" {
+		door = "-p " + at[3] + " "
+	}
+	return fmt.Sprintf(`You are on a server, so the link does not open from here. On your own computer:
+  1. In a new terminal, and leave it open:
+     ssh %s-L %d:127.0.0.1:%d %s@%s
+     (or with the name you always use for this server)
+  2. Open the link above in your browser.
+`, door, port, port, user, at[2])
+}

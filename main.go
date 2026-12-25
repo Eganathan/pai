@@ -43,6 +43,8 @@ Ports:
   pai ui                all of it in the browser
   pai version           which build this is
   pai path              where the file is (PAI_FILE overrides it)
+
+More about one, with examples:  pai help NAME   (on a server: pai help ui)
 `
 
 func main() {
@@ -53,15 +55,15 @@ func main() {
 }
 
 func run(args []string) error {
+	if text, asked := helpFor(args); asked {
+		fmt.Print(text)
+		return nil
+	}
 	path, err := defaultPath()
 	if err != nil {
 		return err
 	}
 	s := Store{path}
-	if len(args) == 0 {
-		fmt.Print(usage)
-		return nil
-	}
 	cmd, rest := args[0], args[1:]
 	if (cmd == "set" || cmd == "get" || cmd == "rm") && len(rest) == 1 {
 		name, err := plainName(rest[0])
@@ -151,10 +153,10 @@ func run(args []string) error {
 		fmt.Println("pai", version)
 	case cmd == "path" && len(rest) == 0:
 		fmt.Println(s.Path)
-	case cmd == "help" || cmd == "-h" || cmd == "--help":
-		fmt.Print(usage)
+	case helps[cmd] != "":
+		return fmt.Errorf("that is not how it is used:\n\n%s", helps[cmd])
 	default:
-		return fmt.Errorf("unknown command or wrong arguments; see pai help")
+		return fmt.Errorf("there is no command %q; see pai help", cmd)
 	}
 	return nil
 }

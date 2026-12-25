@@ -28,7 +28,7 @@ pai ui                           # edit in the browser
 
 Keel writes a variable's place as `env:NAME`. pai takes that too: `pai set env:TELEGRAM_TOKEN` saves `TELEGRAM_TOKEN`.
 
-On a server, run `pai ui --no-open` there, forward the port with `ssh -L 4724:127.0.0.1:4724 user@server`, and open the printed link.
+On a server the page is not on the internet, so its link needs one more step: `pai ui` prints the `ssh` line to run on your own computer first. Everything also works without the page, and `pai help NAME` explains each command.
 
 ## Actions and ports
 

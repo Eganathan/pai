@@ -205,8 +205,9 @@ func serveUI(s Store, args []string) error {
 	actual := ln.Addr().(*net.TCPAddr).Port
 	// The token sits after "#", which a browser never sends in a request.
 	url := fmt.Sprintf("http://127.0.0.1:%d/#%s", actual, token)
-	fmt.Printf("pai ui: %s\nFrom another computer: ssh -L %d:127.0.0.1:%d user@server, then open the same link.\nCtrl+C stops it.\n", url, actual, actual)
-	if !*noOpen {
+	remote := overSSH(actual)
+	fmt.Printf("pai ui: %s\n\n%sCtrl+C stops it.\n", url, remote)
+	if !*noOpen && remote == "" {
 		opener := "xdg-open"
 		if runtime.GOOS == "darwin" {
 			opener = "open"
