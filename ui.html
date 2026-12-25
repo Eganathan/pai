@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pai</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 :root{color-scheme:light dark;--bg:#faf8f4;--card:#fff;--ink:#1d1b18;--dim:#6d675e;--line:#e4dfd5;--accent:#0f6e5c;--on:#fff;--bad:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#141311;--card:#1d1c19;--ink:#ece8e0;--dim:#9d978c;--line:#33302b;--accent:#5cc2ab;--on:#08261f;--bad:#f2b8b5}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main{max-width:760px;margin:0 auto;padding:32px 16px}
-h1{margin:0;font-size:28px}
+h1{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:28px;line-height:1.2}h1 img{border-radius:8px}
 #path{color:var(--dim);font:12px ui-monospace,monospace;margin:0 0 24px;overflow-wrap:anywhere}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -42,7 +43,7 @@ button:disabled{opacity:.5;cursor:default}
 </head>
 <body>
 <main>
-<h1>pai</h1>
+<h1><img src="/icon.svg" alt="" width="36" height="36">pai</h1>
 <p id="path"></p>
 <nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Commands</button><button type="button" data-tab="ports">Ports</button></nav>
 <p id="msg" role="status"></p>

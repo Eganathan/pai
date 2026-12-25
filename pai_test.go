@@ -159,6 +159,9 @@ func TestUIRefusesStrangers(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
+	if w := do("GET", "/icon.svg", ok, "", ""); w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg") {
+		t.Fatal("no icon", w.Code)
+	}
 	if w := do("GET", "/api/names", ok, "tok", ""); strings.Contains(w.Body.String(), "secret") {
 		t.Fatal("the list carries a value")
 	}

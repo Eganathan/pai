@@ -21,6 +21,9 @@ import (
 //go:embed ui.html
 var page []byte
 
+//go:embed icon.svg
+var icon []byte
+
 // handler serves the page to anyone on this machine, and the variables only to
 // a caller that has the token from the printed link.
 func handler(s Store, token string, running *jobs) http.Handler {
@@ -28,8 +31,12 @@ func handler(s Store, token string, running *jobs) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy",
-			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Write(page)
+	})
+	mux.HandleFunc("GET /icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(icon)
 	})
 
 	api := func(pattern string, f func(w http.ResponseWriter, r *http.Request) (any, error)) {

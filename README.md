@@ -1,3 +1,5 @@
+<img src="icon.svg" alt="" width="72">
+
 # pai
 
 **The developer's bag: everyday tools in one small binary.**
