@@ -61,6 +61,10 @@ eval "$(pai shell zsh)"
 
 A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you when a name would hide a command you already have.
 
+### From aliasly
+
+`pai import --aliasly` reads aliasly's own file, or one you name. It shows what it would add, keeps yours where a name is taken, and asks. aliasly's file is never changed. Actions run in `sh`, so an alias that needs zsh or bash features may need a small change. Don't load both tools' shell lines at once: the later one wins.
+
 ## The file
 
 `~/.config/pai/env` (or `PAI_FILE`), readable only by you. Each line is `NAME=value`, and the value is everything after the first `=`, taken literally. Don't `source` this file: use `pai export` or `pai run`, which quote correctly.

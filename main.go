@@ -32,6 +32,7 @@ Variables, kept in one file:
 Actions, which are commands saved under a name (buttons in pai ui):
   pai cmd add NAME -- COMMAND   save one (runs in this folder, --dir FOLDER or --anywhere)
   pai cmd ls | rm NAME
+  pai import --aliasly [FILE]   copy aliases in from aliasly; shows them and asks
   pai do NAME [ARGS]            run it; {{name}} and {{name=default}} take the ARGS
   eval "$(pai shell zsh)"       then type the names on their own (or bash)
 
@@ -119,6 +120,8 @@ func run(args []string) error {
 		for _, n := range sortedKeys(vars) {
 			fmt.Printf("export %s=%s\n", n, shellQuote(vars[n]))
 		}
+	case cmd == "import" && len(rest) > 0 && rest[0] == "--aliasly":
+		return importAliasly(s, rest[1:])
 	case cmd == "import" && len(rest) == 1:
 		data, err := os.ReadFile(rest[0])
 		if err != nil {
