@@ -48,6 +48,15 @@ pai ports stop 3000              # says so if it did not go; then add --force
 
 It is **not encrypted**. Anything running as your user can read it.
 
+## Backup
+
+```sh
+pai backup ~/pai.backup          # variables and commands, in one encrypted file
+pai restore ~/pai.backup         # shows the names it would add or replace, then asks
+```
+
+Both ask for a passphrase, hidden. **A lost passphrase cannot be recovered**, and the backup cannot be opened without it. A restore never removes what you have. The file uses AES-256-GCM, with a key made from the passphrase by PBKDF2-SHA256 (600,000 rounds).
+
 ## License
 
 Apache 2.0.

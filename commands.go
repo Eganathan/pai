@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,22 +59,36 @@ func (s Store) editCommands(change func(map[string]Command) error) error {
 	})
 }
 
-func (s Store) SaveCommand(name string, c Command) error {
+func checkCommand(name string, c Command) error {
 	if !commandRe.MatchString(name) {
 		return fmt.Errorf("%q is not a command name (letters, digits, - _ . :)", name)
 	}
 	if strings.TrimSpace(c.Line) == "" {
-		return errors.New("the command is empty")
+		return fmt.Errorf("%s: the command is empty", name)
 	}
+	return nil
+}
+
+// AddCommands adds or replaces commands in one write.
+func (s Store) AddCommands(add map[string]Command) error {
+	for n, c := range add {
+		if err := checkCommand(n, c); err != nil {
+			return err
+		}
+	}
+	return s.editCommands(func(all map[string]Command) error {
+		maps.Copy(all, add)
+		return nil
+	})
+}
+
+func (s Store) SaveCommand(name string, c Command) error {
 	if c.Dir != "" {
 		if info, err := os.Stat(c.Dir); err != nil || !info.IsDir() {
 			return fmt.Errorf("%s is not a folder", c.Dir)
 		}
 	}
-	return s.editCommands(func(all map[string]Command) error {
-		all[name] = c
-		return nil
-	})
+	return s.AddCommands(map[string]Command{name: c})
 }
 
 func (s Store) DeleteCommand(name string) error {

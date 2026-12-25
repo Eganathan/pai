@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +26,8 @@ Variables, kept in one file:
   pai run -- COMMAND    run a command with the variables set
   eval "$(pai export)"  load them into this shell
   pai import FILE       copy variables in from a .env file
+  pai backup FILE       save variables and commands in one encrypted file
+  pai restore FILE      bring them back; shows the names and asks first
 
 Saved commands:
   pai cmd add NAME -- COMMAND   save one (runs in this folder, or --dir)
@@ -126,6 +129,10 @@ func run(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "imported %d (%s); skipped %d other lines\n",
 			len(vars), strings.Join(sortedKeys(vars), ", "), skipped)
+	case cmd == "backup":
+		return cmdBackup(s, rest)
+	case cmd == "restore":
+		return cmdRestore(s, rest)
 	case cmd == "cmd":
 		return cmdCommand(s, rest)
 	case cmd == "do":
@@ -169,17 +176,31 @@ func stty(arg string) error {
 	return c.Run()
 }
 
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // readValue asks on a terminal without echo, or takes one line from a pipe.
 func readValue(name string) (string, error) {
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&os.ModeCharDevice == 0 {
+	if !isTerminal(os.Stdin) {
 		data, err := io.ReadAll(os.Stdin)
 		return strings.TrimRight(string(data), "\r\n"), err
 	}
-	fmt.Fprintf(os.Stderr, "Value for %s (hidden): ", name)
+	v, err := readHidden(fmt.Sprintf("Value for %s (hidden): ", name))
+	// A terminal cuts a typed line at about 1024 bytes on macOS.
+	if len(v) >= 1023 {
+		return "", fmt.Errorf("too long to paste here; use: pbpaste | pai set %s, or pai ui", name)
+	}
+	return v, err
+}
+
+// readHidden asks on a terminal without showing what is typed.
+func readHidden(prompt string) (string, error) {
+	if !isTerminal(os.Stdin) {
+		return "", errors.New("this asks for something hidden, so run it in a terminal")
+	}
+	fmt.Fprint(os.Stderr, prompt)
 	if err := stty("-echo"); err != nil {
 		return "", fmt.Errorf("cannot hide typing: %w", err)
 	}
@@ -201,11 +222,15 @@ func readValue(name string) (string, error) {
 	}
 	v := strings.TrimRight(line, "\r\n")
 	if v == "" {
-		return "", fmt.Errorf("empty value, nothing saved")
-	}
-	// A terminal cuts a typed line at about 1024 bytes on macOS.
-	if len(v) >= 1023 {
-		return "", fmt.Errorf("too long to paste here; use: pbpaste | pai set %s, or pai ui", name)
+		return "", errors.New("nothing typed, so nothing done")
 	}
 	return v, nil
+}
+
+// confirm asks a yes or no question; anything but y or yes is no.
+func confirm(question string) bool {
+	fmt.Fprint(os.Stderr, question, " [y/N] ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	line = strings.ToLower(strings.TrimSpace(line))
+	return line == "y" || line == "yes"
 }
