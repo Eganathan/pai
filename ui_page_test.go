@@ -24,10 +24,10 @@ const list = [
   {name: 'A', dir: ''}, {name: 'A', dir: '/w/shop'}, {name: 'B', dir: '/w/blog'},
   {name: 'C', dir: ''}, {name: 'D', dir: '/w/end '},
 ];
-const sent = [], asked = [];
+const sent = [], asked = [], copied = [];
 const context = {
   document: {getElementById: $, createElement: element, querySelectorAll: () => []},
-  location: {hash: '#tok'}, window: {}, navigator: {},
+  location: {hash: '#tok'}, window: {}, navigator: {clipboard: {writeText: async t => copied.push(t)}},
   scrollTo() {}, setTimeout, clearTimeout,
   confirm: text => { asked.push(text); return true; },
   fetch: async (url, o) => {
@@ -86,6 +86,17 @@ const press = async (row, label) => {
   is('no match', $('list').textContent, 'No variable matches.');
   $('filter').value = '';
   $('filter').oninput();
+
+  const shownValue = row => row.children[0].children[1].textContent;
+  await press(rows()[1], 'Show');
+  is('show asks for', sent.at(-1), 'GET /api/value?name=A&dir=%2Fw%2Fshop');
+  is('show puts the value in its row only', rows().map(shownValue).join(), '••••••••,v,••••••••,••••••••,••••••••');
+  await press(rows()[1], 'Hide');
+  is('hide', shownValue(rows()[1]), '••••••••');
+  await press(rows()[2], 'Copy');
+  is('copy asks for', sent.at(-1), 'GET /api/value?name=B&dir=%2Fw%2Fblog');
+  is('copy', copied.join(), 'v');
+  is('copy says', $('msg').textContent, 'Copied B in /w/blog');
 
   await press(rows()[1], 'Edit');
   is('edit fills', [$('name').value, $('folder').value, $('value').value, $('save').textContent].join(), 'A,/w/shop,v,Update');
