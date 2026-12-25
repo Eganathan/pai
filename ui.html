@@ -41,7 +41,7 @@ h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
 button:disabled{opacity:.5;cursor:default}
-#msg{min-height:1.5em;color:var(--dim)}
+#msg{min-height:1.5em;color:var(--dim);overflow-wrap:anywhere}
 #msg.bad{color:var(--bad)}
 </style>
 </head>
@@ -56,7 +56,7 @@ button:disabled{opacity:.5;cursor:default}
 <input id="name" placeholder="NAME" aria-label="Name" required spellcheck="false" autocapitalize="off">
 <input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
 <button type="button" id="peek">Show</button>
-<input id="folder" placeholder="full path of its folder (optional, empty is shared)" aria-label="Folder" spellcheck="false" autocapitalize="off">
+<input id="folder" placeholder="full folder path (empty = shared)" aria-label="Folder" spellcheck="false" autocapitalize="off">
 <button class="main" id="save">Add</button>
 </form>
 <input id="filter" placeholder="Filter by name or folder" aria-label="Filter by name or folder">

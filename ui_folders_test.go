@@ -142,3 +142,63 @@ func TestThePageRefusesAFolderItCannotUse(t *testing.T) {
 		t.Fatal(code, out)
 	}
 }
+
+// A folder's name reaches the server as it is, whatever is in it.
+func TestThePageHandlesAwkwardFolderNames(t *testing.T) {
+	names := []string{"with space", "a&dir;b?c#d", "50% + 1", "me@host", "café ☕", `"quoted" <b>`, "ends in space ", strings.Repeat("long", 50)}
+	s, root := folders(t, names...)
+	do := asPage(s)
+	for _, n := range names {
+		dir := filepath.Join(root, "x") + "/../" + n // the reply and the list give the plain path
+		want := filepath.Join(root, n)
+		must(t, os.MkdirAll(filepath.Join(root, "x"), 0o700))
+		if code, out := do("PUT", "/api/var", body("V", dir, "value of "+n)); code != http.StatusOK {
+			t.Fatal(n, code, out)
+		}
+		if got := listed(t, do); !slices.Equal(got, []variable{{"V", want}}) {
+			t.Fatal(n, got)
+		}
+		code, out := do("GET", "/api/value"+query("V", want), "")
+		var got struct{ Value string }
+		if err := json.Unmarshal([]byte(out), &got); code != http.StatusOK || err != nil || got.Value != "value of "+n {
+			t.Fatal(n, code, out, err)
+		}
+		if code, out := do("DELETE", "/api/var"+query("V", want), ""); code != http.StatusOK {
+			t.Fatal(n, code, out)
+		}
+		fileIs(t, s, "")
+	}
+}
+
+// Wrong input is refused with words, and nothing is written.
+func TestThePageRefusesWrongInputForAFolder(t *testing.T) {
+	s, root := folders(t, "a", "has=equals")
+	a := filepath.Join(root, "a")
+	must(t, s.SetIn(a, "V", "kept"))
+	do := asPage(s)
+	for _, c := range []struct{ what, body, says string }{
+		{"no name", body("", a, "x"), "not a variable name"},
+		{"a name with @", body("V@"+a, "", "x"), "not a variable name"},
+		{"a name with a space", body("A B", a, "x"), "not a variable name"},
+		{"a keychain name", body("keychain:V", a, "x"), "keychain"},
+		{"two lines", body("V", a, "x\ny"), "single line"},
+		{"a file for a folder", body("V", s.Path, "x"), "is not a folder"},
+		{"= in the path", body("V", filepath.Join(root, "has=equals"), "x"), "cannot have variables"},
+		{"a very long folder", body("V", "/"+strings.Repeat("y", 100_000), "x"), "is not a folder"},
+		{"a very long value", body("V", a, strings.Repeat("y", 2<<20)), "too large"},
+		{"not JSON", "V=x", "invalid character"},
+	} {
+		if code, out := do("PUT", "/api/var", c.body); code != http.StatusBadRequest || !strings.Contains(out, c.says) {
+			t.Errorf("%s: %d %.200s", c.what, code, out)
+		}
+	}
+	fileIs(t, s, "V@"+a+"=kept\n")
+
+	// An empty value and a long one are values like any other.
+	for _, value := range []string{"", strings.Repeat("z", 500_000)} {
+		if code, out := do("PUT", "/api/var", body("V", a, value)); code != http.StatusOK {
+			t.Fatal(code, out)
+		}
+		fileIs(t, s, "V@"+a+"="+value+"\n")
+	}
+}
