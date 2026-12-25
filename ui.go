@@ -93,6 +93,7 @@ func handler(s Store, token string, running *jobs) http.Handler {
 		})
 	}
 
+	api("GET /api/folders", s.browse)
 	api("GET /api/names", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		list, err := s.variables()
 		return map[string]any{"vars": list, "path": s.Path}, err

@@ -88,12 +88,12 @@ func run(args []string) error {
 		if !nameRe.MatchString(rest[0]) {
 			return checkPair(rest[0], "")
 		}
-		where := ""
-		if inFolder { // refuse a folder before asking for the value
+		after := "; in Keel, name it env:" + rest[0] // Keel reads shared ones only
+		if inFolder {                                // refuse a folder before asking for the value
 			if _, err := folderKey(dir, rest[0]); err != nil {
 				return err
 			}
-			where = " for " + realPath(dir)
+			after = " for " + realPath(dir)
 		}
 		value, err := readValue(rest[0])
 		if err != nil {
@@ -107,7 +107,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "saved %s%s; in Keel, name it env:%s\n", rest[0], where, rest[0])
+		fmt.Fprintf(os.Stderr, "saved %s%s\n", rest[0], after)
 	case cmd == "set":
 		return fmt.Errorf("usage: pai set [--dir FOLDER] NAME (the value is asked for, so it stays out of your shell history)")
 	case cmd == "ls" && len(rest) == 0:

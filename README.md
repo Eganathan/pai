@@ -47,9 +47,17 @@ pai rm --dir ~/work/shop DATABASE_URL    # only that one
 - `set` and `rm` without `--dir` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
 - pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
 - **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
-- The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded); leave it empty for a shared variable.
+- The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded), or pick it with [Choose…](#picking-a-folder-on-the-page); leave it empty for a shared variable.
 
 This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
+
+### Picking a folder on the page
+
+Wherever the page asks for a folder, for a variable or for an action, **Choose…** beside the field picks it by clicking. Typing a path still works.
+
+- It starts at the folder already typed, else your home folder. The folders your variables and actions already use are on top.
+- Click a folder to go into it, or **Up** to leave it. **Use this folder** fills the field.
+- A browser does not tell a page a folder's full path, so pai lists the folders itself, only for whoever has the page's link. It lists folder names, never files. It shows hidden folders only when you tick **Show hidden folders**.
 
 ## Actions and ports
 

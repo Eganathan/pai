@@ -92,6 +92,10 @@ Show what is listening on this computer, and from which folder it was started; s
 Variables, actions and ports in the browser. It is open to this computer only, with a new link at each start.
 A folder's variable shows its folder. To add one there, fill in the folder field with the folder's full path;
 leave it empty for a shared variable.
+Choose… beside a folder field, a variable's or an action's, picks the folder by clicking. It starts at the folder
+already typed, else your home folder, with the folders pai already uses on top. Click into folders or go Up, then
+Use this folder. It lists folder names only, never files, and hidden folders only when you tick Show hidden folders.
+Typing a path still works.
 --port N    another port (default 4724; 0 takes any free one)
 --no-open   only print the link
 

@@ -19,9 +19,9 @@ input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);bo
 input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
 textarea{resize:vertical}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
-#cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
+#cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cform .pick{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
-#name{flex:1 1 180px}#value{flex:3 1 260px}#folder{flex:1 1 400px}#filter{width:100%;margin-bottom:12px}
+#name{flex:1 1 180px}#value{flex:3 1 260px}#form .pick{flex:1 1 400px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
 button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
 button.bad{color:var(--bad)}
@@ -37,6 +37,10 @@ button.bad{color:var(--bad)}
 [hidden]{display:none!important}
 dialog{width:min(420px,calc(100vw - 32px));background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:16px}dialog::backdrop{background:#0008}
 h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid;gap:10px}label{display:grid;gap:4px;font-size:13px}#chelp{flex-basis:100%;margin:0}
+.pick{display:flex;gap:8px}.pick input{flex:1}
+#fdialog[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}#fdialog .bar{margin:0;align-items:center}#fpath{min-width:0}
+#fused,#flist{display:grid;gap:4px;overflow:auto}#fused{max-height:22vh}#flist{max-height:34vh}
+#ferr{margin:0;color:var(--bad)}#fdialog label{display:flex;gap:8px;align-items:center}#fhidden{margin:0;accent-color:var(--accent)}
 .acts{display:flex;gap:6px}
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
@@ -56,7 +60,7 @@ button:disabled{opacity:.5;cursor:default}
 <input id="name" placeholder="NAME" aria-label="Name" required spellcheck="false" autocapitalize="off">
 <input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
 <button type="button" id="peek">Show</button>
-<input id="folder" placeholder="full folder path (empty = shared)" aria-label="Folder" spellcheck="false" autocapitalize="off">
+<div class="pick"><input id="folder" placeholder="full folder path (empty = shared)" aria-label="Folder" spellcheck="false" autocapitalize="off"><button type="button" id="choose" aria-label="Choose a folder">Choose…</button></div>
 <button class="main" id="save">Add</button>
 </form>
 <input id="filter" placeholder="Filter by name or folder" aria-label="Filter by name or folder">
@@ -68,7 +72,7 @@ button:disabled{opacity:.5;cursor:default}
 <input id="cname" placeholder="name, e.g. web" aria-label="Action name" required spellcheck="false" autocapitalize="off">
 <textarea id="cline" rows="3" placeholder="command or script, e.g. npm run dev (one step per line)" aria-label="Command or script" required spellcheck="false" autocapitalize="off"></textarea>
 <p class="v" id="chelp">Write {{name}}, or {{name=default}}, for a part to be asked for each time.</p>
-<input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
+<div class="pick"><input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off"><button type="button" id="cchoose" aria-label="Choose a folder">Choose…</button></div>
 <button class="main">Save</button>
 <button type="button" id="ccancel">Cancel</button>
 </form>
@@ -84,6 +88,15 @@ button:disabled{opacity:.5;cursor:default}
 <div class="bar"><input id="pfilter" placeholder="Filter by port, program or folder" aria-label="Filter ports"><button type="button" id="refresh">Refresh</button></div>
 <div class="card" id="plist"></div>
 </section>
+<dialog id="fdialog" aria-labelledby="ftitle">
+<h2 id="ftitle">Choose a folder</h2>
+<div id="fused"></div>
+<div class="bar"><button type="button" id="fup">Up</button><span class="n" id="fpath"></span></div>
+<p class="v" id="ferr" role="alert"></p>
+<div id="flist"></div>
+<label><input type="checkbox" id="fhidden">Show hidden folders</label>
+<div class="bar"><button type="button" class="main" id="fuse">Use this folder</button><button type="button" id="fcancel">Cancel</button></div>
+</dialog>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -160,11 +173,10 @@ function render() {
   if (!shown.length) $('list').textContent = vars.length ? 'No variable matches.' : 'Nothing yet. Add your first variable above.';
 }
 const plain = name => name.trim().replace(/^env:/, ''); // Keel writes env:NAME
-// The folder as typed, less stray spaces and a closing "/". One that is listed stays as it is.
-function folder() {
-  const typed = $('folder').value;
-  return vars.some(v => v.dir === typed) ? typed : typed.trim().replace(/(.)\/+$/, '$1');
-}
+const picked = new Set(); // folders chosen in the picker
+// A folder as typed, less stray spaces and a closing "/". One that is listed or was picked stays as it is.
+const tidy = typed => picked.has(typed) || vars.some(v => v.dir === typed) ? typed : typed.trim().replace(/(.)\/+$/, '$1');
+const folder = () => tidy($('folder').value);
 function sync() {
   const name = plain($('name').value), dir = folder();
   $('save').textContent = vars.some(v => v.name === name && v.dir === dir) ? 'Update' : 'Add';
@@ -184,7 +196,8 @@ $('form').onsubmit = async e => {
     $('value').type = 'password';
     $('peek').textContent = 'Show';
     await load();
-    say('Saved ' + name + (dir ? ' in ' + dir : '') + '. In Keel, name it env:' + name);
+    // Keel reads shared variables only.
+    say('Saved ' + name + (dir ? ' in ' + dir : '. In Keel, name it env:' + name));
   } catch (err) { fail(err); }
 };
 $('peek').onclick = () => {
@@ -316,6 +329,57 @@ function drawPorts() {
   if (!shown.length) $('plist').textContent = found.length ? 'No port matches.' : 'Nothing is listening.';
 }
 
+// The folder picker. A page is not told a folder's full path, so pai lists them.
+let field, listing, turn = 0; // the field to fill, what is listed, the newest request
+// A path that cannot be listed leaves the list as it was and says why. With no
+// list yet, the home folder is listed in its place.
+async function browse(path, why = '') {
+  const mine = ++turn;
+  try {
+    const out = await api('GET', '/api/folders?path=' + encodeURIComponent(path) + ($('fhidden').checked ? '&hidden=1' : ''));
+    if (mine !== turn) return;
+    listing = out;
+    drawFolders();
+    $('ferr').textContent = why;
+  } catch (e) {
+    if (mine !== turn) return;
+    if (!listing && path) return browse('', e.message);
+    $('ferr').textContent = e.message;
+  }
+}
+function drawFolders() {
+  const {path, parent, folders, used} = listing;
+  const to = (text, dir) => button(text, async () => { await browse(dir); $('fuse').focus(); }, 'press');
+  $('fpath').textContent = path;
+  $('fup').disabled = !parent;
+  $('fuse').disabled = false;
+  $('fused').replaceChildren(...used.length ? [el('div', 'v', 'Used in pai'), ...used.map(dir => to(dir, dir))] : []);
+  $('flist').replaceChildren(...folders.map(n => to(n, path.replace(/\/$/, '') + '/' + n)));
+  if (!folders.length) $('flist').textContent = 'No folders in here.';
+  $('flist').scrollTop = 0;
+}
+async function choose(id) {
+  field = id;
+  listing = null;
+  for (const part of ['fpath', 'ferr']) $(part).textContent = '';
+  for (const part of ['fused', 'flist']) $(part).replaceChildren();
+  $('fup').disabled = $('fuse').disabled = true;
+  $('fdialog').showModal();
+  await browse(tidy($(id).value));
+  $('fuse').focus();
+}
+$('choose').onclick = () => choose('folder').catch(fail);
+$('cchoose').onclick = () => choose('cdir').catch(fail);
+$('fup').onclick = () => browse(listing.parent);
+$('fhidden').onchange = () => browse(listing ? listing.path : '');
+$('fcancel').onclick = () => $('fdialog').close();
+$('fuse').onclick = () => {
+  picked.add(listing.path);
+  $(field).value = listing.path;
+  $('fdialog').close();
+  sync();
+};
+
 let tab;
 function show(name) {
   tab = name;
@@ -335,7 +399,7 @@ $('cform').onsubmit = async e => {
   e.preventDefault();
   const name = $('cname').value.trim();
   try {
-    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: $('cdir').value.trim()});
+    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: tidy($('cdir').value)});
     $('cform').reset();
     editAction(null);
     await actions();

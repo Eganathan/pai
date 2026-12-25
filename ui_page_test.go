@@ -7,7 +7,7 @@ import (
 )
 
 // pageCheck runs the script of ui.html, read from stdin, against a stand-in
-// document and stand-in replies, then works the Variables tab.
+// document and stand-in replies, then works the Variables tab and the folder picker.
 const pageCheck = `
 const vm = require('vm');
 const html = require('fs').readFileSync(0, 'utf8');
@@ -17,7 +17,7 @@ const element = () => ({
   value: '', textContent: '', className: '', children: [], dataset: {},
   append(...c) { this.children.push(...c); },
   replaceChildren(...c) { this.children = c; this.textContent = ''; },
-  setAttribute() {}, focus() {}, reset() {},
+  setAttribute() {}, focus() {}, reset() {}, showModal() { this.open = true; }, close() { this.open = false; },
 });
 const ids = {}, $ = id => ids[id] ??= element();
 const list = [
@@ -25,16 +25,26 @@ const list = [
   {name: 'C', dir: ''}, {name: 'D', dir: '/w/end '},
 ];
 const sent = [], asked = [], copied = [];
+// The folders the picker finds: each one's, and with hidden=1 ".git" too.
+const tree = {'/': ['home'], '/home': ['me'], '/home/me': ['notes', 'shop'], '/home/me/shop': [], '/w/shop': ['api']};
+const listing = url => {
+  const q = new URL(url, 'http://x').searchParams, path = q.get('path') || '/home/me';
+  if (!tree[path]) return {error: 'cannot open ' + path};
+  const names = q.get('hidden') === '1' ? ['.git', ...tree[path]] : tree[path];
+  return {path, parent: path === '/' ? '' : path.replace(/\/[^/]*$/, '') || '/', folders: names, used: ['/w/shop']};
+};
 const context = {
   document: {getElementById: $, createElement: element, querySelectorAll: () => []},
   location: {hash: '#tok'}, window: {}, navigator: {clipboard: {writeText: async t => copied.push(t)}},
-  scrollTo() {}, setTimeout, clearTimeout,
+  scrollTo() {}, setTimeout, clearTimeout, URL,
   confirm: text => { asked.push(text); return true; },
   fetch: async (url, o) => {
     sent.push([o.method, url, o.body].filter(Boolean).join(' '));
     const out = url === '/api/names' ? {vars: list, path: '/p'} :
-      url.startsWith('/api/value') ? {value: 'v'} : {name: 'A', dir: '/w/shop'};
-    return {ok: true, json: async () => out};
+      url.startsWith('/api/value') ? {value: 'v'} :
+      url.startsWith('/api/folders') ? listing(url) :
+      {name: 'A', dir: o.body && JSON.parse(o.body).dir ? '/w/shop' : ''};
+    return {ok: !out.error, json: async () => out};
   },
 };
 
@@ -108,6 +118,10 @@ const press = async (row, label) => {
   $('folder').value = ' /w/shop// ';
   await $('form').onsubmit({preventDefault() {}});
   is('save sends', sent.at(-2), 'PUT /api/var {"name":"A","dir":"/w/shop","value":"v"}');
+  is('no Keel hint for a folder', $('msg').textContent, 'Saved A in /w/shop');
+  $('folder').value = '';
+  await $('form').onsubmit({preventDefault() {}});
+  is('the Keel hint for a shared one', $('msg').textContent, 'Saved A. In Keel, name it env:A');
 
   await press(rows()[1], 'Delete');
   is('delete asks', asked.at(-1), 'Delete A in /w/shop?');
@@ -115,6 +129,59 @@ const press = async (row, label) => {
   await press(rows()[0], 'Delete');
   is('delete of a shared one asks', asked.at(-1), 'Delete A?');
   is('delete of a shared one sends', sent.at(-2), 'DELETE /api/var?name=A&dir=');
+
+  // The folder picker.
+  const shownFolders = () => $('flist').children.map(text).join();
+  const click = async b => { await b.onclick(); await settle(); };
+  const into = name => click($('flist').children.find(b => b.textContent === name));
+  const asksFor = () => sent.at(-1).replace('GET /api/folders?', '');
+
+  $('name').value = 'A';
+  $('folder').value = '';
+  await click($('choose'));
+  is('it opens', $('fdialog').open, true);
+  is('with nothing typed it asks for home', asksFor(), 'path=');
+  is('home', [$('fpath').textContent, shownFolders()].join(' '), '/home/me notes,shop');
+  is('used folders on top', $('fused').children.map(text).join(), 'Used in pai,/w/shop');
+  await into('shop');
+  is('into', $('fpath').textContent, '/home/me/shop');
+  is('an empty folder says so', $('flist').textContent, 'No folders in here.');
+  await click($('fup'));
+  is('up', $('fpath').textContent, '/home/me');
+  await into('notes');
+  is('one that cannot be opened keeps the list', [$('fpath').textContent, shownFolders()].join(' '), '/home/me notes,shop');
+  is('and says why', $('ferr').textContent, 'cannot open /home/me/notes');
+  $('fhidden').checked = true;
+  $('fhidden').onchange();
+  await settle();
+  is('hidden folders are asked for', asksFor(), 'path=%2Fhome%2Fme&hidden=1');
+  is('and shown, with the old error gone', shownFolders() + $('ferr').textContent, '.git,notes,shop');
+  $('fhidden').checked = false;
+  await click($('fup'));
+  await click($('fup'));
+  is('nothing above the root', [$('fpath').textContent, $('fup').disabled].join(), '/,true');
+  await into('home');
+  is('no doubled slash', $('fpath').textContent, '/home');
+  await click($('fused').children[1]);
+  is('a used folder opens', $('fpath').textContent, '/w/shop');
+  await click($('fuse'));
+  is('use fills the field', [$('folder').value, $('save').textContent, $('fdialog').open].join(), '/w/shop,Update,false');
+
+  $('folder').value = ' /w/shop/ ';
+  await click($('choose'));
+  is('it starts at the folder typed', asksFor(), 'path=%2Fw%2Fshop');
+  await click($('fcancel'));
+  is('cancel leaves the field', $('folder').value, ' /w/shop/ ');
+
+  $('folder').value = 'nope';
+  await click($('choose'));
+  is('a folder that cannot be listed gives home', [$('fpath').textContent, $('ferr').textContent].join(), '/home/me,cannot open nope');
+
+  $('cdir').value = '';
+  await click($('cchoose'));
+  await into('shop');
+  await click($('fuse'));
+  is('the action form is filled', [$('cdir').value, $('folder').value].join(), '/home/me/shop,nope');
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e.stack); process.exit(1); });
