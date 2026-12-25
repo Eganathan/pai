@@ -35,10 +35,10 @@ pai cmd add web -- npm run dev   # saved with this folder
 pai do web                       # run it from anywhere
 pai cmd add ship -- $'go test ./...\ngo build'   # steps, one per line
 pai ports                        # what is listening, and from which folder
-pai ports stop 3000              # add --force if it will not go
+pai ports stop 3000              # says so if it did not go; then add --force
 ```
 
-`pai ui` has a button for each: save a command once, then Run, Stop and read its output. Commands started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
+`pai ui` does the same. Save a command once, then Run, Stop and read its output. Find a port by its number, program or folder, then open it or stop it. Commands started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
 
 ## The file
 

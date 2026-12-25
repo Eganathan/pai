@@ -145,6 +145,9 @@ func handler(s Store, token string, running *jobs) http.Handler {
 			return nil, errors.New("no process given")
 		}
 		_, err := stopPort(in.Port, in.PID, in.Force)
+		if errors.Is(err, errStillRunning) {
+			return map[string]any{"still": true, "message": err.Error()}, nil
+		}
 		return ok, err
 	})
 

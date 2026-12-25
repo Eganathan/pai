@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 )
 
 func cmdCommand(s Store, args []string) error {
@@ -95,11 +96,16 @@ func cmdPorts(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%-6s %-7s %-16s %-12s %s\n", "PORT", "PID", "PROCESS", "UP", "FOLDER")
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "PORT\tPID\tPROGRAM\tRUNNING FOR\tFOLDER")
 		for _, l := range all {
-			fmt.Printf("%-6d %-7d %-16s %-12s %s\n", l.Port, l.PID, l.Name, l.Age, l.Dir)
+			if l.PID == 0 {
+				fmt.Fprintf(w, "%d\t-\tanother user's program\t\t\n", l.Port)
+				continue
+			}
+			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\n", l.Port, l.PID, l.Name, l.Age, l.Dir)
 		}
-		return nil
+		return w.Flush()
 	}
 	const help = "usage: pai ports | pai ports stop PORT [--force]"
 	force := len(args) == 3 && args[2] == "--force"
@@ -113,6 +119,9 @@ func cmdPorts(args []string) error {
 	stopped, err := stopPort(port, 0, force)
 	for _, l := range stopped {
 		fmt.Fprintf(os.Stderr, "stopped %s (%d) on port %d\n", l.Name, l.PID, l.Port)
+	}
+	if errors.Is(err, errStillRunning) {
+		return fmt.Errorf("%w; try: pai ports stop %d --force", err, port)
 	}
 	return err
 }

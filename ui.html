@@ -18,7 +18,7 @@ input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);bo
 input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
 textarea{resize:vertical}#cline+#cdir{align-self:flex-start}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
-#cname{flex:1 1 140px}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{margin-bottom:12px}
+#cname{flex:1 1 140px}#cline{flex:3 1 280px}#cdir{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
 pre{flex-basis:100%;margin:6px 0 0;max-height:260px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px ui-monospace,monospace;white-space:pre-wrap}
 #name{flex:1 1 180px}#value{flex:3 1 260px}#filter{width:100%;margin-bottom:12px}
 button{cursor:pointer;background:transparent}
@@ -29,9 +29,13 @@ button.bad{color:var(--bad)}
 .who{flex:1 1 260px;min-width:0}
 .n{font:600 13px ui-monospace,monospace;overflow-wrap:anywhere}
 .v{font:12px ui-monospace,monospace;color:var(--dim);overflow-wrap:anywhere}
-.steps{white-space:pre-wrap}
+.steps{white-space:pre-wrap}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plist .who{flex-basis:200px}
+.port{flex:0 0 58px;font:700 17px ui-monospace,monospace;color:var(--accent)}
 .acts{display:flex;gap:6px}
-.acts button{font-size:13px;padding:4px 9px}
+.acts button,.acts a{font-size:13px;padding:4px 9px}
+.acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
+button:disabled{opacity:.5;cursor:default}
 #msg{min-height:1.5em;color:var(--dim)}
 #msg.bad{color:var(--bad)}
 </style>
@@ -62,7 +66,7 @@ button.bad{color:var(--bad)}
 <div class="card" id="clist"></div>
 </section>
 <section id="ports" hidden>
-<div class="bar"><button type="button" id="refresh">Refresh</button></div>
+<div class="bar"><input id="pfilter" placeholder="Filter by port, program or folder" aria-label="Filter ports"><button type="button" id="refresh">Refresh</button></div>
 <div class="card" id="plist"></div>
 </section>
 </main>
@@ -198,25 +202,50 @@ async function commands() {
   if (tab === 'cmds' && all.some(c => c.running)) commands.timer = setTimeout(() => commands().catch(fail), 1500);
 }
 
+let found = [], self = 0;
+const stubborn = new Set(); // "port pid" of what did not stop when asked
 async function ports() {
-  const {ports: all, self} = await api('GET', '/api/ports');
-  $('plist').replaceChildren(...all.map(p => {
+  ({ports: found, self} = await api('GET', '/api/ports'));
+  drawPorts();
+}
+function drawPorts() {
+  const q = $('pfilter').value.trim().toLowerCase();
+  const shown = found.filter(p => [p.port, p.name, p.dir, p.command].join(' ').toLowerCase().includes(q));
+  $('plist').replaceChildren(...shown.map(p => {
     const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
-    who.append(el('div', 'n', p.port + '  ' + (p.name || 'another user\u2019s process') + (p.pid === self ? ' (this page)' : '')),
-      el('div', 'v', [p.pid && 'pid ' + p.pid, p.age && 'up ' + p.age, p.dir].filter(Boolean).join('  \u00b7  ')),
-      el('div', 'v', p.command.slice(0, 160)));
-    acts.append(button('Open', () => window.open('http://' + location.hostname + ':' + p.port, '_blank', 'noopener')));
-    const stop = force => async () => {
-      if (!confirm((force ? 'Force stop ' : 'Stop ') + p.name + ' (pid ' + p.pid + ') on port ' + p.port + '?')) return;
-      await post('/api/ports/stop', {port: p.port, pid: p.pid, force});
-      say('Asked ' + p.name + ' to stop');
-      setTimeout(() => ports().catch(fail), 700);
-    };
-    if (p.pid && p.pid !== self && !p.system) acts.append(button('Stop', stop(false), 'bad'), button('Force', stop(true), 'bad'));
-    row.append(who, acts);
+    const mine = p.pid === self, key = p.port + ' ' + p.pid;
+    who.append(el('div', 'n', (p.name || 'Another user\u2019s program') + (mine ? ' (this page)' : p.system ? ' (part of the system)' : '')),
+      el('div', 'v', p.dir));
+    const more = el('div', 'v cut', [p.age && 'running for ' + p.age, p.pid && 'pid ' + p.pid, p.command].filter(Boolean).join('  \u00b7  '));
+    more.title = p.command;
+    who.append(more);
+    // "localhost" also reaches a server that listens only on IPv6.
+    const open = el('a', '', 'Open');
+    open.href = 'http://localhost:' + p.port;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.setAttribute('aria-label', 'Open port ' + p.port);
+    if (!mine) acts.append(open);
+    if (p.pid && !mine && !p.system) {
+      const force = stubborn.has(key);
+      const stop = button(force ? 'Force stop' : 'Stop', async b => {
+        if (!confirm((force ? 'Force stop ' : 'Stop ') + p.name + ' on port ' + p.port + (p.dir ? ', running in ' + p.dir : '') + '? Work it has not saved is lost.')) return;
+        b.disabled = true;
+        say('Stopping ' + p.name + '\u2026');
+        try {
+          const out = await post('/api/ports/stop', {port: p.port, pid: p.pid, force});
+          if (out.still) stubborn.add(key);
+          await ports();
+          say(out.still ? out.message + '.' : 'Stopped ' + p.name + ' on port ' + p.port, out.still);
+        } finally { b.disabled = false; }
+      }, 'bad');
+      stop.setAttribute('aria-label', stop.textContent + ' ' + p.name + ' on port ' + p.port);
+      acts.append(stop);
+    }
+    row.append(el('div', 'port', p.port), who, acts);
     return row;
   }));
-  if (!all.length) $('plist').textContent = 'Nothing is listening.';
+  if (!shown.length) $('plist').textContent = found.length ? 'No port matches.' : 'Nothing is listening.';
 }
 
 let tab;
@@ -229,6 +258,7 @@ function show(name) {
   if (name === 'ports') ports().catch(fail);
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
+$('pfilter').oninput = drawPorts;
 $('refresh').onclick = () => ports().catch(fail);
 $('cform').onsubmit = async e => {
   e.preventDefault();

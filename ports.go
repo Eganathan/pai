@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Listener is one process listening on one TCP port. PID is 0 when the
@@ -169,6 +170,33 @@ func pidList(ls []Listener) string {
 	return strings.Join(slices.Compact(ids), ",")
 }
 
+// age turns ps's [[days-]hours:]minutes:seconds into words.
+func age(etime string) string {
+	days, clock, ok := strings.Cut(etime, "-")
+	if !ok {
+		days, clock = "0", etime
+	}
+	parts := strings.Split(clock, ":")
+	if len(parts) == 2 {
+		parts = append([]string{"0"}, parts...)
+	}
+	if len(parts) != 3 {
+		return etime
+	}
+	for i, unit := range []string{"day", "hour", "minute"} {
+		n, err := strconv.Atoi([]string{days, parts[0], parts[1]}[i])
+		if err != nil {
+			return etime
+		}
+		if n == 1 {
+			return "1 " + unit
+		} else if n > 1 {
+			return fmt.Sprintf("%d %ss", n, unit)
+		}
+	}
+	return "under a minute"
+}
+
 // describe adds each process's command line and how long it has run.
 func describe(found []Listener) {
 	ids := pidList(found)
@@ -184,15 +212,17 @@ func describe(found []Listener) {
 		pid, _ := strconv.Atoi(c[0])
 		for i := range found {
 			if found[i].PID == pid {
-				found[i].Age, found[i].Command = c[1], strings.Join(c[2:], " ")
+				found[i].Age, found[i].Command = age(c[1]), strings.Join(c[2:], " ")
 				found[i].System = isSystem(found[i].Command)
 			}
 		}
 	}
 }
 
-// stopPort signals what is listening on port. A pid other than 0 limits it to
-// that process, so a stale list cannot stop a newcomer.
+var errStillRunning = errors.New("still running")
+
+// stopPort signals what is listening on port, then waits to see it go. A pid
+// other than 0 limits it to that process, so a stale list cannot stop a newcomer.
 func stopPort(port, pid int, force bool) ([]Listener, error) {
 	all, err := listeners()
 	if err != nil {
@@ -218,5 +248,17 @@ func stopPort(port, pid int, force bool) ([]Listener, error) {
 	if len(stopped) == 0 {
 		return nil, fmt.Errorf("nothing of yours to stop on port %d: %w", port, errNotFound)
 	}
-	return stopped, nil
+	for range 10 {
+		time.Sleep(200 * time.Millisecond)
+		if all, err = listeners(); err != nil {
+			return nil, err
+		}
+		left := slices.ContainsFunc(all, func(l Listener) bool {
+			return l.Port == port && slices.ContainsFunc(stopped, func(s Listener) bool { return s.PID == l.PID })
+		})
+		if !left {
+			return stopped, nil
+		}
+	}
+	return nil, fmt.Errorf("asked %s (%d) to stop, but it is %w on port %d", stopped[0].Name, stopped[0].PID, errStillRunning, port)
 }
