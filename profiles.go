@@ -134,6 +134,57 @@ func (s Store) profileFor(dir string) (string, error) {
 	return name, nil
 }
 
+// profileState is what the page needs to know about profiles.
+type profileState struct {
+	Names []string `json:"names"`
+	Here  string   `json:"here"` // in effect in the folder pai was started in
+	Tie   string   `json:"tie"`  // the tied folder that decides it; "" when `pai use` does
+}
+
+func (s Store) profileState() (profileState, error) {
+	p, err := s.profiles()
+	if err != nil {
+		return profileState{}, err
+	}
+	here, tie := p.decides(currentDir())
+	if here == "" {
+		here = noProfile
+	}
+	return profileState{p.names(), here, tie}, nil
+}
+
+// names lists the profiles there are, in order.
+func (p profiles) names() []string {
+	return slices.DeleteFunc(sortedKeys(p.Profiles), func(n string) bool { return !p.has(n) })
+}
+
+// jobKey is what a run started from the page goes by: the action's name, and for
+// a profile's one the profile too, so it is kept apart from a shared action of
+// that name. No action's name has "@" in it.
+func jobKey(profile, name string) string {
+	if profile == "" {
+		return name
+	}
+	return name + "@+" + profile
+}
+
+// commandByKey is the action a job key means, whichever profile is in use.
+func (s Store) commandByKey(key string) (Command, error) {
+	name, profile, profiled := strings.Cut(key, "@+")
+	if !profiled {
+		return s.Command(key)
+	}
+	p, err := s.profiles()
+	if err != nil {
+		return Command{}, err
+	}
+	c, ok := p.Profiles[profile][name]
+	if !ok || !p.has(profile) {
+		return c, fmt.Errorf("%s in profile %s: %w", name, profile, errNotFound)
+	}
+	return c, nil
+}
+
 // sayProfile writes which profile applies here, when one does. It goes to
 // stderr, so what a program reads stays as it was.
 func (s Store) sayProfile() error {
@@ -244,30 +295,9 @@ func cmdUse(s Store, args []string) error {
 		return fmt.Errorf("that is not how it is used:\n\n%s", helps["use"])
 	}
 	name := args[0]
-	p, err := s.profiles()
+	p, err := s.use(name)
 	if err != nil {
 		return err
-	}
-	current := ""
-	if name != noProfile {
-		if err := p.check(name); err != nil {
-			return err
-		}
-		current = name
-	}
-	if p.Current != current {
-		err = s.editProfiles(func(now *profiles) error {
-			if current != "" {
-				if err := now.check(current); err != nil {
-					return err
-				}
-			}
-			now.Current = current
-			return nil
-		})
-		if err != nil {
-			return err
-		}
 	}
 	fmt.Fprintln(os.Stderr, "using", name)
 	if here, tie := p.decides(currentDir()); tie != "" {
@@ -277,6 +307,34 @@ func cmdUse(s Store, args []string) error {
 		fmt.Fprintf(os.Stderr, "but %s is tied to %s, which still decides here\n", tie, here)
 	}
 	return nil
+}
+
+// use switches to a profile, or with "default" to none. It gives back the
+// profiles as they were read, for the ties.
+func (s Store) use(name string) (profiles, error) {
+	p, err := s.profiles()
+	if err != nil {
+		return p, err
+	}
+	current := ""
+	if name != noProfile {
+		if err := p.check(name); err != nil {
+			return p, err
+		}
+		current = name
+	}
+	if p.Current == current {
+		return p, nil
+	}
+	return p, s.editProfiles(func(now *profiles) error {
+		if current != "" {
+			if err := now.check(current); err != nil {
+				return err
+			}
+		}
+		now.Current = current
+		return nil
+	})
 }
 
 func cmdProfile(s Store, args []string) error {
@@ -311,13 +369,7 @@ func listProfiles(s Store) error {
 	if here == "" {
 		here = noProfile
 	}
-	names := []string{noProfile}
-	for _, n := range sortedKeys(p.Profiles) {
-		if p.has(n) {
-			names = append(names, n)
-		}
-	}
-	for _, n := range names {
+	for _, n := range append([]string{noProfile}, p.names()...) {
 		mark := " "
 		if n == here {
 			mark = "*"

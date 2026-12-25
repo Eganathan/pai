@@ -157,8 +157,12 @@ Show what is listening on this computer, and from which folder it was started; s
 Variables, actions and ports in the browser. It is open to this computer only, with a new link at each start.
 A folder's variable shows its folder. To add one there, fill in the folder field with the folder's full path;
 leave it empty for a shared variable.
-The page does not show profiles yet: it lists and changes shared and folder variables and shared actions. An
-action run from it still gets the variables of the profile that applies in its folder.
+Once you have a profile (pai help profile), the top of the page names the one in effect for the folder pai ui
+was started in, and choosing another there does what pai use does. Where a tied folder decides, the choice is
+closed and the page names the folder. Every variable is listed with its profile. The actions are the shared ones,
+those of the profile in effect, and any still running. When you add either one, pick shared or a profile; a
+variable has a folder or a profile, not both. Creating, removing and tying profiles stays on the command line:
+pai profile.
 Choose… beside a folder field, a variable's or an action's, picks the folder by clicking. It starts at the folder
 already typed, else your home folder, with the folders pai already uses on top. Click into folders or go Up, then
 Use this folder. It lists folder names only, never files, and hidden folders only when you tick Show hidden folders.

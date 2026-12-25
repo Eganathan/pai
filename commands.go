@@ -209,6 +209,7 @@ type job struct {
 	status  string
 	proc    *exec.Cmd
 	done    chan struct{}
+	saved   Command // as it was when started
 }
 
 func (j *job) Write(p []byte) (int, error) {
@@ -238,12 +239,26 @@ func (js *jobs) get(name string) *job {
 	return js.m[name]
 }
 
+// active gives what is still running, by job key.
+func (js *jobs) active() map[string]Command {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	found := map[string]Command{}
+	for key, j := range js.m {
+		if running, _, _ := j.state(); running {
+			found[key] = j.saved
+		}
+	}
+	return found
+}
+
+// start runs the action a job key means; a shared one's key is its name.
 func (js *jobs) start(s Store, name string, values map[string]string) error {
-	c, err := s.Command(name)
+	saved, err := s.commandByKey(name)
 	if err != nil {
 		return err
 	}
-	c, given, err := c.fill(values)
+	c, given, err := saved.fill(values)
 	if err != nil {
 		return err
 	}
@@ -258,7 +273,7 @@ func (js *jobs) start(s Store, name string, values map[string]string) error {
 			return fmt.Errorf("%s is already running", name)
 		}
 	}
-	j := &job{running: true, done: make(chan struct{})}
+	j := &job{running: true, done: make(chan struct{}), saved: saved}
 	j.proc = exec.Command("sh", "-c", c.script())
 	j.proc.Dir, j.proc.Env, j.proc.Stdout, j.proc.Stderr = c.Dir, append(env, given...), j, j
 	j.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so Stop reaches its children

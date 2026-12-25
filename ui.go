@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -28,37 +29,52 @@ var page []byte
 //go:embed icon.svg
 var icon []byte
 
-// variable is one variable as the page names it. Dir is "" for a shared one.
+// variable is one variable as the page names it. Dir and Profile are "" for a
+// shared one, and no variable has both.
 type variable struct {
-	Name string `json:"name"`
-	Dir  string `json:"dir"`
+	Name    string `json:"name"`
+	Dir     string `json:"dir"`
+	Profile string `json:"profile,omitempty"`
 }
 
 // variables lists every variable in the file by name, the shared one first.
 func (s Store) variables() ([]variable, error) {
-	all, err := s.All()
+	all, err := s.everyVar()
 	if err != nil {
 		return nil, err
 	}
 	list := []variable{} // never nil, so an empty list reaches the page as []
 	for key := range all {
+		if name, profile, ok := splitProfileKey(key); ok {
+			list = append(list, variable{Name: name, Profile: profile})
+			continue
+		}
 		name, dir, _ := splitKey(key)
-		list = append(list, variable{name, dir})
+		list = append(list, variable{Name: name, Dir: dir})
 	}
 	slices.SortFunc(list, func(a, b variable) int {
-		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Dir, b.Dir))
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Dir, b.Dir), strings.Compare(a.Profile, b.Profile))
 	})
 	return list, nil
 }
 
 // pageVariable reads which variable the page means. A folder must be written in
 // full: on the page nothing shows what a shorter path would start from.
-func pageVariable(name, dir string) (string, string, error) {
+func (s Store) pageVariable(name, dir, profile string) (variable, error) {
 	n, err := plainName(name)
-	if err == nil && dir != "" && !filepath.IsAbs(dir) {
+	switch {
+	case err != nil:
+	case dir != "" && profile != "":
+		err = errors.New("a variable belongs to a folder or to a profile, not both")
+	case dir != "" && !filepath.IsAbs(dir):
 		err = errors.New("write the folder's path in full, starting with /")
+	case profile != "":
+		var p profiles
+		if p, err = s.profiles(); err == nil {
+			err = p.check(profile)
+		}
 	}
-	return n, dir, err
+	return variable{n, dir, profile}, err
 }
 
 // handler serves the page to anyone on this machine, and the variables only to
@@ -92,114 +108,174 @@ func handler(s Store, token string, running *jobs) http.Handler {
 			}
 		})
 	}
-
-	api("GET /api/folders", s.browse)
-	api("GET /api/names", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		list, err := s.variables()
-		return map[string]any{"vars": list, "path": s.Path}, err
-	})
-	api("GET /api/value", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		n, dir, err := pageVariable(r.URL.Query().Get("name"), r.URL.Query().Get("dir"))
-		if err != nil {
-			return nil, err
-		}
-		if dir == "" {
-			v, err := s.Get(n)
-			return map[string]string{"value": v}, err
-		}
-		// The folder's own line, not what a program there gets: a folder that
-		// has been deleted keeps its variables, and the page lists them.
-		all, err := s.All()
-		if err != nil {
-			return nil, err
-		}
-		v, ok := all[n+"@"+dir]
-		if !ok {
-			return nil, fmt.Errorf("%s in %s: %w", n, dir, errNotFound)
-		}
-		return map[string]string{"value": v}, nil
-	})
-	api("PUT /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		var in struct {
-			Name  string `json:"name"`
-			Dir   string `json:"dir"`
-			Value string `json:"value"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-			return nil, err
-		}
-		n, dir, err := pageVariable(in.Name, in.Dir)
-		if err != nil {
-			return nil, err
-		}
-		if dir == "" {
-			return variable{Name: n}, s.Set(map[string]string{n: in.Value})
-		}
-		if err := s.SetIn(dir, n, in.Value); err != nil {
-			return nil, err
-		}
-		return variable{n, realPath(dir)}, nil
-	})
-	api("DELETE /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		n, dir, err := pageVariable(r.URL.Query().Get("name"), r.URL.Query().Get("dir"))
-		if err != nil {
-			return nil, err
-		}
-		if dir == "" {
-			return map[string]bool{"ok": true}, s.Delete(n)
-		}
-		return map[string]bool{"ok": true}, s.DeleteIn(dir, n)
-	})
-
-	name := func(r *http.Request) string { return r.URL.Query().Get("name") }
 	decode := func(w http.ResponseWriter, r *http.Request, v any) error {
 		return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v)
 	}
 	ok := map[string]bool{"ok": true}
 
-	api("GET /api/commands", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		all, err := s.Commands()
+	api("GET /api/folders", s.browse)
+	api("GET /api/names", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		list, err := s.variables()
 		if err != nil {
 			return nil, err
 		}
+		state, err := s.profileState()
+		return map[string]any{"vars": list, "path": s.Path, "profiles": state}, err
+	})
+	asked := func(r *http.Request) (variable, error) {
+		q := r.URL.Query()
+		return s.pageVariable(q.Get("name"), q.Get("dir"), q.Get("profile"))
+	}
+	api("GET /api/value", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		at, err := asked(r)
+		if err != nil {
+			return nil, err
+		}
+		if at.Dir == "" && at.Profile == "" {
+			v, err := s.Get(at.Name)
+			return map[string]string{"value": v}, err
+		}
+		// The folder's or profile's own line, not what a program there gets: a
+		// folder that has been deleted keeps its variables, and the page lists them.
+		all, err := s.everyVar()
+		if err != nil {
+			return nil, err
+		}
+		key, where := at.Name+"@"+at.Dir, at.Dir
+		if at.Profile != "" {
+			key, where = at.Name+"@+"+at.Profile, "profile "+at.Profile
+		}
+		v, found := all[key]
+		if !found {
+			return nil, fmt.Errorf("%s in %s: %w", at.Name, where, errNotFound)
+		}
+		return map[string]string{"value": v}, nil
+	})
+	api("PUT /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			variable
+			Value string `json:"value"`
+		}
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+		at, err := s.pageVariable(in.Name, in.Dir, in.Profile)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case at.Profile != "":
+			return at, s.SetProfile(at.Profile, at.Name, in.Value)
+		case at.Dir != "":
+			if err := s.SetIn(at.Dir, at.Name, in.Value); err != nil {
+				return nil, err
+			}
+			at.Dir = realPath(at.Dir)
+			return at, nil
+		}
+		return at, s.Set(map[string]string{at.Name: in.Value})
+	})
+	api("DELETE /api/var", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		at, err := asked(r)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case at.Profile != "":
+			return ok, s.DeleteProfile(at.Profile, at.Name)
+		case at.Dir != "":
+			return ok, s.DeleteIn(at.Dir, at.Name)
+		}
+		return ok, s.Delete(at.Name)
+	})
+	api("PUT /api/profile", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+		_, err := s.use(in.Name)
+		return ok, err
+	})
+
+	// An action is named by ?name= and, for a profile's one, &profile=.
+	which := func(r *http.Request) string {
+		return jobKey(r.URL.Query().Get("profile"), r.URL.Query().Get("name"))
+	}
+
+	api("GET /api/commands", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		// The shared actions with those of the profile in effect on top, as `pai do`
+		// has them, and whatever else is still running, so it can be stopped.
+		all, from, err := s.CommandsFor(currentDir())
+		if err != nil {
+			return nil, err
+		}
+		shown := map[string]Command{}
+		for n, c := range all {
+			shown[jobKey(from[n], n)] = c
+		}
+		for key, c := range running.active() {
+			if _, there := shown[key]; there {
+				continue
+			}
+			if now, err := s.commandByKey(key); err == nil {
+				c = now
+			}
+			shown[key] = c
+		}
 		list := []map[string]any{}
-		for _, n := range sortedKeys(all) {
-			item := map[string]any{"name": n, "description": all[n].Description, "command": all[n].Line, "dir": all[n].Dir, "params": all[n].params(), "running": false, "status": "", "output": ""}
-			if j := running.get(n); j != nil {
+		// By name, then profile; the keys as text would put "web-2" between the two "web"s.
+		keys := slices.SortedFunc(maps.Keys(shown), func(a, b string) int {
+			an, ap, _ := strings.Cut(a, "@+")
+			bn, bp, _ := strings.Cut(b, "@+")
+			return cmp.Or(strings.Compare(an, bn), strings.Compare(ap, bp))
+		})
+		for _, key := range keys {
+			n, profile, _ := strings.Cut(key, "@+")
+			c := shown[key]
+			item := map[string]any{"name": n, "profile": profile, "description": c.Description, "command": c.Line, "dir": c.Dir, "params": c.params(), "running": false, "status": "", "output": ""}
+			if j := running.get(key); j != nil {
 				item["running"], item["status"], item["output"] = j.state()
 			}
 			list = append(list, item)
 		}
+		state, err := s.profileState()
+		if err != nil {
+			return nil, err
+		}
 		here, err := os.Getwd() // where an action without a folder runs
-		return map[string]any{"commands": list, "here": here}, err
+		return map[string]any{"commands": list, "here": here, "profiles": state}, err
 	})
 	api("PUT /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var in struct {
-			Name string `json:"name"`
+			Name    string `json:"name"`
+			Profile string `json:"profile"` // "" saves a shared action
 			Command
 		}
 		if err := decode(w, r, &in); err != nil {
 			return nil, err
 		}
-		return map[string]string{"note": hides(in.Name)}, s.SaveCommand(in.Name, in.Command)
+		return map[string]string{"note": hides(in.Name)}, s.saveCommand(in.Profile, in.Name, in.Command)
 	})
 	api("DELETE /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		if j := running.get(name(r)); j != nil {
-			if err := running.stop(name(r)); err != nil {
+		if running.get(which(r)) != nil {
+			if err := running.stop(which(r)); err != nil {
 				return nil, err
 			}
 		}
-		return ok, s.DeleteCommand(name(r))
+		q := r.URL.Query()
+		return ok, s.deleteCommand(q.Get("profile"), q.Get("name"))
 	})
 	api("POST /api/command/run", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var values map[string]string
 		if err := decode(w, r, &values); err != nil {
 			return nil, err
 		}
-		return ok, running.start(s, name(r), values)
+		return ok, running.start(s, which(r), values)
 	})
 	api("POST /api/command/stop", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		return ok, running.stop(name(r))
+		return ok, running.stop(which(r))
 	})
 	api("GET /api/ports", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		found, err := listeners()

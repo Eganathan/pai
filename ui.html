@@ -13,10 +13,11 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans
 main{max-width:760px;margin:0 auto;padding:32px 16px}
 h1{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:28px;line-height:1.2}h1 img{border-radius:8px}
 #path{color:var(--dim);font:12px ui-monospace,monospace;margin:0 0 24px;overflow-wrap:anywhere}
+#profile{flex-wrap:wrap;align-items:center;margin:-12px 0 16px}#profile label{display:flex;gap:8px;align-items:center}#tie{min-width:0;overflow-wrap:anywhere}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
 form{display:flex;gap:8px;flex-wrap:wrap}
-input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
-input,textarea{font-family:ui-monospace,monospace;font-size:13px;min-width:0}
+input,textarea,button,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 11px;background:var(--bg)}
+input,textarea,select{font-family:ui-monospace,monospace;font-size:13px;min-width:0;max-width:100%}
 textarea{resize:vertical}
 nav{display:flex;gap:6px;margin-bottom:8px}nav button.on{background:var(--accent);color:var(--on);border-color:var(--accent)}
 #cname{flex:1 1 140px;align-self:flex-start}#cline{flex:3 1 280px}#cdesc{flex-basis:100%}#cform .pick{flex:2 1 200px}.bar{display:flex;gap:8px;margin-bottom:12px}#pfilter{flex:1}
@@ -44,7 +45,7 @@ h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid
 .acts{display:flex;gap:6px}
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
-button:disabled{opacity:.5;cursor:default}
+button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}
 #msg{min-height:1.5em;color:var(--dim);overflow-wrap:anywhere}
 #msg.bad{color:var(--bad)}
 </style>
@@ -53,6 +54,7 @@ button:disabled{opacity:.5;cursor:default}
 <main>
 <h1><img src="/icon.svg" alt="" width="36" height="36">pai</h1>
 <p id="path"></p>
+<div class="bar" id="profile" hidden><label>Profile <select id="use"></select></label><span class="v" id="tie"></span></div>
 <nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Actions</button><button type="button" data-tab="ports">Ports</button></nav>
 <p id="msg" role="status"></p>
 <section id="vars">
@@ -61,6 +63,7 @@ button:disabled{opacity:.5;cursor:default}
 <input id="value" type="password" placeholder="value, pasted as it is" aria-label="Value" spellcheck="false" autocomplete="new-password">
 <button type="button" id="peek">Show</button>
 <div class="pick"><input id="folder" placeholder="full path (empty = shared)" aria-label="Folder" spellcheck="false" autocapitalize="off"><button type="button" id="choose" aria-label="Choose a folder">Choose…</button></div>
+<select id="vprofile" aria-label="Shared or a profile" hidden></select>
 <button class="main" id="save">Add</button>
 </form>
 <input id="filter" placeholder="Filter by name or folder" aria-label="Filter by name or folder">
@@ -74,6 +77,7 @@ button:disabled{opacity:.5;cursor:default}
 <p class="v" id="chelp">Write {{name}}, or {{name=default}}, for a part to be asked for each time.</p>
 <input id="cdesc" placeholder="what it is for (optional)" aria-label="Description">
 <div class="pick"><input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off"><button type="button" id="cchoose" aria-label="Choose a folder">Choose…</button></div>
+<select id="cprofile" aria-label="Shared or a profile" hidden></select>
 <button class="main">Save</button>
 <button type="button" id="ccancel">Cancel</button>
 </form>
@@ -102,7 +106,8 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1);
-let vars = []; // {name, dir}, where dir is '' for a shared variable
+let vars = []; // {name, dir, profile}: a shared variable has neither a dir nor a profile
+let profiles = {names: [], here: 'default', tie: ''}, drawn = '';
 
 async function api(method, url, body) {
   const res = await fetch(url, {method, headers: {'X-Pai-Token': token}, body: body && JSON.stringify(body)});
@@ -112,7 +117,9 @@ async function api(method, url, body) {
 }
 function say(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'bad' : ''; }
 const fail = e => say(e.message, true);
-const at = v => '?name=' + encodeURIComponent(v.name) + '&dir=' + encodeURIComponent(v.dir);
+const ofProfile = p => p ? '&profile=' + encodeURIComponent(p) : '';
+const at = v => '?name=' + encodeURIComponent(v.name) + '&dir=' + encodeURIComponent(v.dir) + ofProfile(v.profile);
+const place = v => v.dir ? ' in ' + v.dir : v.profile ? ' in profile ' + v.profile : '';
 const value = async v => (await api('GET', '/api/value' + at(v))).value;
 
 function el(tag, cls, text) {
@@ -127,6 +134,32 @@ function button(text, onclick, cls) {
   b.onclick = () => Promise.resolve(onclick(b)).catch(fail);
   return b;
 }
+function option(value, text) {
+  const o = el('option', '', text);
+  o.value = value;
+  return o;
+}
+// The profile in effect at the top, and the choice in the two add forms. With no
+// profiles made, none of them shows.
+function drawProfiles(p) {
+  if (JSON.stringify(p) === drawn) return; // redrawing would close an open list
+  drawn = JSON.stringify(p);
+  profiles = p;
+  $('profile').hidden = !p.names.length;
+  $('use').replaceChildren(...['default', ...p.names].map(n => option(n, n)));
+  $('use').value = p.here;
+  $('use').disabled = !!p.tie;
+  $('tie').textContent = p.tie ? 'The folder ' + p.tie + ' is tied to ' + p.here + ', so it cannot be switched here.' : '';
+  for (const id of ['vprofile', 'cprofile']) {
+    const field = $(id), had = field.value;
+    // A chosen profile that has gone stays chosen: saving then says so, and does
+    // not put what was meant for it into the shared set.
+    const names = had && !p.names.includes(had) ? [...p.names, had] : p.names;
+    field.replaceChildren(option('', 'Shared'), ...names.map(n => option(n, 'Profile: ' + n)));
+    field.value = had;
+    field.hidden = !names.length;
+  }
+}
 async function copy(v) {
   const text = value(v);
   // Safari only allows a copy that starts inside the click.
@@ -135,15 +168,15 @@ async function copy(v) {
   } else {
     await navigator.clipboard.writeText(await text);
   }
-  say('Copied ' + v.name + (v.dir ? ' in ' + v.dir : ''));
+  say('Copied ' + v.name + place(v));
 }
 function render() {
   const q = plain($('filter').value).toLowerCase();
-  const shown = vars.filter(x => [x.name, x.dir].join(' ').toLowerCase().includes(q));
+  const shown = vars.filter(x => [x.name, x.dir, x.profile].join(' ').toLowerCase().includes(q));
   $('list').replaceChildren(...shown.map(x => {
     const row = el('div', 'row'), who = el('div', 'who'), v = el('div', 'v', '••••••••'), acts = el('div', 'acts');
-    const title = el('div', 'n', x.name), where = x.dir ? ' in ' + x.dir : '';
-    if (x.dir) title.append(' ', el('span', 'v', 'in ' + x.dir));
+    const title = el('div', 'n', x.name), where = place(x);
+    if (where) title.append(' ', el('span', 'v', where.slice(1)));
     who.append(title, v);
     let open = false;
     acts.append(
@@ -157,6 +190,7 @@ function render() {
         const now = await value(x);
         $('name').value = x.name;
         $('folder').value = x.dir;
+        $('vprofile').value = x.profile || '';
         $('value').value = now;
         sync();
         $('value').focus();
@@ -178,27 +212,34 @@ const picked = new Set(); // folders chosen in the picker
 // A folder as typed, less stray spaces and a closing "/". One that is listed or was picked stays as it is.
 const tidy = typed => picked.has(typed) || vars.some(v => v.dir === typed) ? typed : typed.trim().replace(/(.)\/+$/, '$1');
 const folder = () => tidy($('folder').value);
+// A variable has a folder or a profile, not both: filling one closes the other.
 function sync() {
-  const name = plain($('name').value), dir = folder();
-  $('save').textContent = vars.some(v => v.name === name && v.dir === dir) ? 'Update' : 'Add';
+  const name = plain($('name').value), dir = folder(), profile = $('vprofile').value;
+  $('folder').disabled = $('choose').disabled = !!profile;
+  $('vprofile').disabled = !!dir && !profile;
+  $('folder').title = $('vprofile').title = dir || profile ? 'A variable has a folder or a profile, not both' : '';
+  const same = v => v.name === name && v.dir === (profile ? '' : dir) && (v.profile || '') === profile;
+  $('save').textContent = vars.some(same) ? 'Update' : 'Add';
 }
 async function load() {
   const out = await api('GET', '/api/names');
   vars = out.vars;
   $('path').textContent = out.path;
+  drawProfiles(out.profiles);
   render();
   sync();
 }
 $('form').onsubmit = async e => {
   e.preventDefault();
   try {
-    const {name, dir} = await api('PUT', '/api/var', {name: $('name').value, dir: folder(), value: $('value').value});
+    const profile = $('vprofile').value;
+    const saved = await api('PUT', '/api/var', {name: $('name').value, dir: profile ? '' : folder(), value: $('value').value, ...(profile && {profile})});
     $('form').reset();
     $('value').type = 'password';
     $('peek').textContent = 'Show';
     await load();
     // Keel reads shared variables only.
-    say('Saved ' + name + (dir ? ' in ' + dir : '. In Keel, name it env:' + name));
+    say('Saved ' + saved.name + (place(saved) || '. In Keel, name it env:' + saved.name));
   } catch (err) { fail(err); }
 };
 $('peek').onclick = () => {
@@ -206,11 +247,25 @@ $('peek').onclick = () => {
   $('value').type = hidden ? 'text' : 'password';
   $('peek').textContent = hidden ? 'Hide' : 'Show';
 };
-$('name').oninput = $('folder').oninput = sync;
+$('name').oninput = $('folder').oninput = $('vprofile').onchange = sync;
+// Does what `pai use` does.
+$('use').onchange = async () => {
+  const name = $('use').value;
+  try {
+    await api('PUT', '/api/profile', {name});
+    await load();
+    if (tab === 'cmds') await actions();
+    say('Using ' + name);
+  } catch (e) {
+    $('use').value = profiles.here;
+    fail(e);
+  }
+};
 $('filter').oninput = render;
 const post = (url, body) => api('POST', url, body);
-const q = n => '?name=' + encodeURIComponent(n);
-const opened = new Set();
+const which = c => '?name=' + encodeURIComponent(c.name) + ofProfile(c.profile);
+const called = c => c.name + (c.profile ? ' of profile ' + c.profile : '');
+const opened = new Set(); // which() of the actions whose output shows
 
 function editAction(c) {
   $('cform').hidden = !c;
@@ -220,13 +275,14 @@ function editAction(c) {
   $('cline').value = c.command;
   $('cdir').value = c.dir;
   $('cdesc').value = c.description || '';
+  $('cprofile').value = c.profile || '';
   scrollTo(0, 0);
   $(c.name ? 'cline' : 'cname').focus();
 }
 const newAction = () => editAction({name: '', command: '', dir: '', description: ''});
 async function runAction(c, values = {}) {
-  opened.add(c.name);
-  await post('/api/command/run' + q(c.name), values);
+  opened.add(which(c));
+  await post('/api/command/run' + which(c), values);
   say('');
   await actions();
 }
@@ -240,7 +296,7 @@ function askThenRun(c) {
     label.append(input);
     return input;
   });
-  $('ptitle').textContent = 'Run ' + c.name;
+  $('ptitle').textContent = 'Run ' + called(c);
   $('pfields').replaceChildren(...fields.map(f => f.parentNode));
   $('pform').onsubmit = e => {
     e.preventDefault();
@@ -252,28 +308,30 @@ function askThenRun(c) {
   $('pdialog').showModal();
 }
 async function actions() {
-  const {commands: all, here} = await api('GET', '/api/commands');
+  const {commands: all, here, profiles: now} = await api('GET', '/api/commands');
+  drawProfiles(now);
   const boxes = [];
   $('clist').replaceChildren(...all.map(c => {
     const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
     const press = c.running
-      ? button('\u25a0 Stop ' + c.name, async () => { await post('/api/command/stop' + q(c.name)); await actions(); }, 'press bad')
+      ? button('\u25a0 Stop ' + c.name, async () => { await post('/api/command/stop' + which(c)); await actions(); }, 'press bad')
       : button('\u25b6 ' + c.name, () => c.params.length ? askThenRun(c) : runAction(c), 'press main');
-    press.setAttribute('aria-label', (c.running ? 'Stop ' : 'Run ') + c.name);
+    press.setAttribute('aria-label', (c.running ? 'Stop ' : 'Run ') + called(c));
     if (c.description) who.append(el('div', '', c.description));
-    who.append(el('div', 'v steps', c.command), el('div', 'v', 'in ' + (c.dir || here)));
+    const set = c.profile ? 'profile ' + c.profile : profiles.names.length ? 'shared' : '';
+    who.append(el('div', 'v steps', c.command), el('div', 'v', (set && set + '  \u00b7  ') + 'in ' + (c.dir || here)));
     if (c.running || c.status) who.append(el('div', 'v state', c.running ? 'running' : c.status));
     acts.append(
-      button(opened.has(c.name) ? 'Hide output' : 'Output', async () => { opened.has(c.name) ? opened.delete(c.name) : opened.add(c.name); await actions(); }),
+      button(opened.has(which(c)) ? 'Hide output' : 'Output', async () => { opened.has(which(c)) ? opened.delete(which(c)) : opened.add(which(c)); await actions(); }),
       button('Edit', () => editAction(c)),
       button('Delete', async () => {
-        if (!confirm('Delete the action ' + c.name + '?' + (c.running ? ' It is running and will be stopped.' : ''))) return;
-        await api('DELETE', '/api/command' + q(c.name));
+        if (!confirm('Delete the action ' + called(c) + '?' + (c.running ? ' It is running and will be stopped.' : ''))) return;
+        await api('DELETE', '/api/command' + which(c));
         await actions();
-        say('Deleted ' + c.name);
+        say('Deleted ' + called(c));
       }, 'bad'));
     row.append(press, who, acts);
-    if (opened.has(c.name)) {
+    if (opened.has(which(c))) {
       const pre = el('pre', '', c.output || 'No output yet.');
       row.append(pre);
       boxes.push(pre);
@@ -389,6 +447,7 @@ function show(name) {
   for (const s of document.querySelectorAll('section')) s.hidden = s.id !== name;
   for (const b of document.querySelectorAll('nav button')) b.className = b.dataset.tab === name ? 'on' : '';
   say('');
+  if (name === 'vars') load().catch(fail);
   if (name === 'cmds') actions().catch(fail);
   if (name === 'ports') ports().catch(fail);
 }
@@ -402,7 +461,8 @@ $('cform').onsubmit = async e => {
   e.preventDefault();
   const name = $('cname').value.trim();
   try {
-    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: tidy($('cdir').value), description: $('cdesc').value});
+    const profile = $('cprofile').value;
+    const {note} = await api('PUT', '/api/command', {name, command: $('cline').value, dir: tidy($('cdir').value), description: $('cdesc').value, ...(profile && {profile})});
     $('cform').reset();
     editAction(null);
     await actions();
@@ -412,7 +472,6 @@ $('cform').onsubmit = async e => {
 
 onhashchange = () => location.reload();
 show('vars');
-load().catch(fail);
 </script>
 </body>
 </html>

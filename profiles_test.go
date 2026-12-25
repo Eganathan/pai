@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,7 +233,7 @@ func TestAFolderCalledLikeAProfileKeyIsItsOwn(t *testing.T) {
 	if data, _ := os.ReadFile(s.Path); string(data) != "A@+work=profiled\n" {
 		t.Errorf("%q", data)
 	}
-	if list, err := s.variables(); err != nil || len(list) != 0 {
+	if list, err := s.variables(); err != nil || !slices.Equal(list, []variable{{Name: "A", Profile: "work"}}) {
 		t.Error("the page would show", list, err)
 	}
 }
@@ -530,43 +531,216 @@ func TestTheReadmeExampleForProfiles(t *testing.T) {
 	}
 }
 
-func TestThePageStillShowsTheSharedSet(t *testing.T) {
+// ok calls the API and wants it to work.
+func ok(t *testing.T, do func(string, string, string) (int, string), method, path, body string) string {
+	t.Helper()
+	code, out := do(method, path, body)
+	if code != http.StatusOK {
+		t.Fatal(method, path, code, out)
+	}
+	return out
+}
+
+func TestThePageActsOnTheExactVariable(t *testing.T) {
+	s := testStore(t)
+	base := folder(t, t.TempDir())
+	shop := folder(t, base, "shop")
+	t.Chdir(base)
+	runOK(t, "profile", "add", "work")
+	runOK(t, "profile", "add", "home")
+	must(t, s.Set(map[string]string{"A": "shared"}), s.SetIn(shop, "A", "in-shop"),
+		s.SetProfile("work", "A", "at-work"), s.SetProfile("home", "A", "at-home"))
+	do := asPage(s)
+
+	want := []variable{{Name: "A"}, {Name: "A", Profile: "home"}, {Name: "A", Profile: "work"}, {Name: "A", Dir: shop}}
+	if got := listed(t, do); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	for path, value := range map[string]string{
+		"name=A": "shared", "name=A&profile=work": "at-work", "name=A&profile=home": "at-home",
+		"name=A&dir=" + url.QueryEscape(shop): "in-shop",
+	} {
+		if got := ok(t, do, "GET", "/api/value?"+path, ""); got != `{"value":"`+value+`"}`+"\n" {
+			t.Error(path, got)
+		}
+	}
+	// A line's key is not a name the page may ask by.
+	if code, out := do("GET", "/api/value?name=A@%2Bwork", ""); code == http.StatusOK || strings.Contains(out, "at-work") {
+		t.Error(code, out)
+	}
+
+	got := ok(t, do, "PUT", "/api/var", `{"name":"env:B","dir":"","profile":"work","value":"new"}`)
+	if got != `{"name":"B","dir":"","profile":"work"}`+"\n" {
+		t.Error(got)
+	}
+	value(t, s, "", "A", "shared")
+	ok(t, do, "DELETE", "/api/var?name=A&profile=work", "")
+	fileIs(t, s, "A=shared\nA@"+shop+"=in-shop\nA@+home=at-home\nB@+work=new\n")
+	if code, out := do("DELETE", "/api/var?name=A&profile=work", ""); code != http.StatusNotFound {
+		t.Error(code, out)
+	}
+
+	for _, c := range []struct{ body, says string }{
+		{`{"name":"C","dir":"` + shop + `","profile":"work","value":"x"}`, "not both"},
+		{`{"name":"C","profile":"gone","value":"x"}`, "there is no profile"},
+		{`{"name":"C","profile":"default","value":"x"}`, "no profile"},
+		{`{"name":"C@+work","profile":"work","value":"x"}`, "not a variable name"},
+		{`{"name":"C","profile":"work","value":"x\ny"}`, "single line"},
+	} {
+		if code, out := do("PUT", "/api/var", c.body); code != http.StatusBadRequest || !strings.Contains(out, c.says) {
+			t.Error(c.body, code, out)
+		}
+	}
+	fileIs(t, s, "A=shared\nA@"+shop+"=in-shop\nA@+home=at-home\nB@+work=new\n")
+}
+
+func TestThePageSwitchesTheProfile(t *testing.T) {
+	s := testStore(t)
+	base := folder(t, t.TempDir())
+	tied := folder(t, base, "tied")
+	t.Chdir(base)
+	do := asPage(s)
+	state := func(want string) {
+		t.Helper()
+		for _, path := range []string{"/api/names", "/api/commands"} {
+			if got := ok(t, do, "GET", path, ""); !strings.Contains(got, `"profiles":`+want) {
+				t.Error(path, got)
+			}
+		}
+	}
+	state(`{"names":[],"here":"default","tie":""}`)
+
+	runOK(t, "profile", "add", "work")
+	runOK(t, "profile", "add", "home")
+	state(`{"names":["home","work"],"here":"default","tie":""}`)
+	ok(t, do, "PUT", "/api/profile", `{"name":"work"}`)
+	state(`{"names":["home","work"],"here":"work","tie":""}`)
+	if _, errs := runOK(t, "cmd", "ls"); errs != "profile: work\n" {
+		t.Error("the command line does not see the switch:", errs)
+	}
+	for _, body := range []string{`{"name":"gone"}`, `{"name":""}`, `{}`, `work`} {
+		if code, out := do("PUT", "/api/profile", body); code != http.StatusBadRequest {
+			t.Error(body, code, out)
+		}
+	}
+	state(`{"names":["home","work"],"here":"work","tie":""}`)
+	ok(t, do, "PUT", "/api/profile", `{"name":"default"}`)
+	state(`{"names":["home","work"],"here":"default","tie":""}`)
+
+	// A tie on the folder pai ui was started in decides, and is named.
+	runOK(t, "profile", "tie", "home", tied)
+	t.Chdir(tied)
+	state(`{"names":["home","work"],"here":"home","tie":"` + tied + `"}`)
+	ok(t, do, "PUT", "/api/profile", `{"name":"work"}`)
+	state(`{"names":["home","work"],"here":"home","tie":"` + tied + `"}`)
+
+	r := httptest.NewRequest("PUT", "http://127.0.0.1/api/profile", strings.NewReader(`{"name":"default"}`))
+	w := httptest.NewRecorder()
+	handler(s, "tok", &jobs{}).ServeHTTP(w, r)
+	if p, err := s.profiles(); w.Code != http.StatusForbidden || err != nil || p.Current != "work" {
+		t.Error("switched without the token", w.Code, p.Current, err)
+	}
+}
+
+// listedActions gives each action the page shows as "name/profile", with + for
+// one that is running.
+func listedActions(t *testing.T, do func(string, string, string) (int, string)) []string {
+	t.Helper()
+	var got struct {
+		Commands []struct {
+			Name, Profile, Command string
+			Running                bool
+		}
+	}
+	if err := json.Unmarshal([]byte(ok(t, do, "GET", "/api/commands", "")), &got); err != nil {
+		t.Fatal(err)
+	}
+	list := []string{}
+	for _, c := range got.Commands {
+		line := c.Name + "/" + c.Profile
+		if c.Running {
+			line += "+"
+		}
+		list = append(list, line)
+	}
+	return list
+}
+
+func TestThePagesActionsFollowTheProfile(t *testing.T) {
 	s := testStore(t)
 	base := folder(t, t.TempDir())
 	tied, actionDir := folder(t, base, "tied"), folder(t, base, "runs")
 	t.Chdir(base)
 	runOK(t, "profile", "add", "work")
-	runOK(t, "use", "work")
+	runOK(t, "profile", "add", "home")
 	runOK(t, "profile", "tie", "work", tied)
-	runOK(t, "cmd", "add", "mine", "--profile", "work", "--dir", actionDir, "--", "true")
-	s.Set(map[string]string{"A": "shared"})
-	s.SetProfile("work", "A", "profiled")
-	s.SetProfile("work", "B", "profiled")
+	do := asPage(s)
+	t.Cleanup(func() {
+		for _, q := range []string{"name=web", "name=web&profile=work", "name=only&profile=work"} {
+			do("POST", "/api/command/stop?"+q, "")
+		}
+	})
+	is := func(want ...string) {
+		t.Helper()
+		if got := listedActions(t, do); !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
 
+	ok(t, do, "PUT", "/api/command", `{"name":"web","command":"sleep 30","dir":""}`)
+	ok(t, do, "PUT", "/api/command", `{"name":"web","profile":"work","command":"sleep 31","dir":"`+actionDir+`"}`)
+	ok(t, do, "PUT", "/api/command", `{"name":"only","profile":"work","command":"sleep 32","dir":""}`)
+	ok(t, do, "PUT", "/api/command", `{"name":"away","profile":"home","command":"true","dir":""}`)
+	if code, out := do("PUT", "/api/command", `{"name":"x","profile":"gone","command":"true"}`); code != http.StatusBadRequest {
+		t.Error(code, out)
+	}
+	if shared, err := s.Commands(); err != nil || len(shared) != 1 || shared["web"].Line != "sleep 30" {
+		t.Error("shared:", shared, err)
+	}
 	if used := s.usedFolders(); !slices.Contains(used, tied) || !slices.Contains(used, actionDir) {
 		t.Error(used)
 	}
-	server := handler(s, "t", &jobs{})
-	get := func(path string) string {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
-		r.Host = "127.0.0.1"
-		r.Header.Set("X-Pai-Token", "t")
-		w := httptest.NewRecorder()
-		server.ServeHTTP(w, r)
-		return w.Body.String()
+
+	// A namesake stays beside the shared one, ahead of a longer name.
+	must(t, s.SaveCommand("web-2", Command{Line: "true"}))
+	ok(t, do, "PUT", "/api/profile", `{"name":"work"}`)
+	is("only/work", "web/work", "web-2/")
+	ok(t, do, "PUT", "/api/profile", `{"name":"default"}`)
+	must(t, s.DeleteCommand("web-2"))
+
+	is("web/")
+	ok(t, do, "POST", "/api/command/run?name=web", "{}")
+	ok(t, do, "PUT", "/api/profile", `{"name":"work"}`)
+	// The shared one still runs, beside the profile's of the same name.
+	is("only/work", "web/+", "web/work")
+	ok(t, do, "POST", "/api/command/run?name=web&profile=work", "{}")
+	ok(t, do, "POST", "/api/command/run?name=only&profile=work", "{}")
+	is("only/work+", "web/+", "web/work+")
+	ok(t, do, "POST", "/api/command/stop?name=web", "")
+	is("only/work+", "web/work+")
+
+	ok(t, do, "PUT", "/api/profile", `{"name":"default"}`)
+	is("only/work+", "web/", "web/work+")
+	ok(t, do, "POST", "/api/command/stop?name=web&profile=work", "")
+	is("only/work+", "web/")
+
+	// Deleting one stops it and leaves its namesake.
+	ok(t, do, "DELETE", "/api/command?name=only&profile=work", "")
+	is("web/")
+	ok(t, do, "DELETE", "/api/command?name=web&profile=work", "")
+	if shared, err := s.Commands(); err != nil || shared["web"].Line != "sleep 30" {
+		t.Error("shared:", shared, err)
 	}
-	if got := get("/api/names"); strings.Count(got, `"name"`) != 1 || strings.Contains(got, "work") {
-		t.Error(got)
+	if code, out := do("POST", "/api/command/run?name=web&profile=work", "{}"); code != http.StatusNotFound {
+		t.Error(code, out)
 	}
-	if got := get("/api/value?name=A"); !strings.Contains(got, `"shared"`) {
-		t.Error(got)
-	}
-	if got := get("/api/commands"); strings.Contains(got, "mine") {
-		t.Error(got)
-	}
-	if got := get("/api/value?name=A@%2Bwork"); strings.Contains(got, "profiled") {
-		t.Error("the page read a profile's value by its key", got)
-	}
+
+	// What was removed elsewhere while running is still there to stop.
+	ok(t, do, "POST", "/api/command/run?name=web", "{}")
+	must(t, s.DeleteCommand("web"))
+	is("web/+")
+	ok(t, do, "POST", "/api/command/stop?name=web", "")
+	is()
 }
 
 func TestCmdRmWithItsProfileNameLeftOutSaysHowItIsUsed(t *testing.T) {

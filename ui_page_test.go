@@ -35,6 +35,8 @@ const listing = url => {
   return {path, parent: path === '/' ? '' : path.replace(/\/[^/]*$/, '') || '/', folders: names, used: ['/w/shop']};
 };
 let hold; // when set, the next folder reply waits for it
+let state = {names: [], here: 'default', tie: ''}; // the profiles, as pai gives them
+let refuse = ''; // when set, switching the profile is refused with it
 const context = {
   document: {getElementById: $, createElement: element, querySelectorAll: () => []},
   location: {hash: '#tok'}, window: {}, navigator: {clipboard: {writeText: async t => copied.push(t)}},
@@ -42,11 +44,13 @@ const context = {
   confirm: text => { asked.push(text); return true; },
   fetch: async (url, o) => {
     sent.push([o.method, url, o.body].filter(Boolean).join(' '));
-    const out = url === '/api/names' ? {vars: list, path: '/p'} :
-      url === '/api/commands' ? {commands: saved, here: '/h'} :
+    const given = o.body ? JSON.parse(o.body) : {};
+    const out = url === '/api/names' ? {vars: list, path: '/p', profiles: state} :
+      url === '/api/commands' ? {commands: saved, here: '/h', profiles: state} :
       url.startsWith('/api/value') ? {value: 'v'} :
       url.startsWith('/api/folders') ? listing(url) :
-      {name: 'A', dir: o.body && JSON.parse(o.body).dir ? '/w/shop' : ''};
+      url === '/api/profile' && refuse ? {error: refuse} :
+      {name: 'A', dir: given.dir ? '/w/shop' : '', profile: given.profile};
     if (url.startsWith('/api/folders') && hold) { const wait = hold; hold = null; await wait; }
     return {ok: !out.error, json: async () => out};
   },
@@ -212,6 +216,98 @@ const press = async (row, label) => {
     'PUT /api/command {"name":"web","command":"npm start","dir":"","description":"Start the shop"}');
   await click($('cnew'));
   is('a new action starts without one', $('cdesc').value, '');
+
+  // With no profiles made, nothing about them shows.
+  is('no profile bar, no choice', [$('profile').hidden, $('vprofile').hidden, $('cprofile').hidden].join(), 'true,true,true');
+  const lastLine = row => text(row.children[1].children.at(-1));
+  is('an action has no label', lastLine($('clist').children[0]), 'in /h');
+
+  const choices = id => $(id).children.map(o => o.value + '=' + o.textContent).join();
+  state = {names: ['home', 'work'], here: 'work', tie: ''};
+  list.splice(0, list.length, {name: 'A', dir: ''}, {name: 'A', dir: '', profile: 'home'}, {name: 'A', dir: '', profile: 'work'});
+  saved.push({name: 'web', command: 'npm run work', dir: '', profile: 'work', params: [], status: ''});
+  $('folder').value = '';
+  await context.load();
+  is('the bar shows the profile in effect', [$('profile').hidden, $('use').value, $('use').disabled, $('tie').textContent].join(), 'false,work,false,');
+  is('its choices', choices('use'), 'default=default,home=home,work=work');
+  is('the add forms offer shared first', choices('vprofile'), '=Shared,home=Profile: home,work=Profile: work');
+  is('for actions too', choices('cprofile'), choices('vprofile'));
+  is('shared is the default', [$('vprofile').value, $('cprofile').value, $('vprofile').hidden, $('cprofile').hidden].join(), ',,false,false');
+  is('variables are labelled', rows().map(title).join('|'), 'A|A in profile home|A in profile work');
+
+  $('filter').value = 'home';
+  $('filter').oninput();
+  is('the filter finds by profile', rows().length, 1);
+  $('filter').value = '';
+  $('filter').oninput();
+
+  await press(rows()[2], 'Show');
+  is('show of a profile one', sent.at(-1), 'GET /api/value?name=A&dir=&profile=work');
+  await press(rows()[1], 'Copy');
+  is('copy of a profile one', [sent.at(-1), $('msg').textContent].join(), 'GET /api/value?name=A&dir=&profile=home,Copied A in profile home');
+  await press(rows()[2], 'Delete');
+  is('delete of a profile one asks', asked.at(-1), 'Delete A in profile work?');
+  is('delete of a profile one sends', sent.at(-2), 'DELETE /api/var?name=A&dir=&profile=work');
+
+  await press(rows()[1], 'Edit');
+  is('edit picks its profile', [$('name').value, $('vprofile').value, $('folder').value, $('save').textContent].join(), 'A,home,,Update');
+  is('a profile closes the folder', [$('folder').disabled, $('choose').disabled, $('vprofile').disabled].join(), 'true,true,false');
+  $('name').value = 'NEW';
+  $('name').oninput();
+  is('a new name in a profile is added', $('save').textContent, 'Add');
+  await $('form').onsubmit({preventDefault() {}});
+  is('save to a profile sends', sent.at(-2), 'PUT /api/var {"name":"NEW","dir":"","value":"v","profile":"home"}');
+  is('no Keel hint for a profile', $('msg').textContent, 'Saved A in profile home');
+  $('vprofile').value = '';
+  $('folder').value = '/w/shop';
+  $('folder').oninput();
+  is('a folder closes the profile choice', [$('folder').disabled, $('vprofile').disabled].join(), 'false,true');
+  $('folder').value = '';
+  $('folder').oninput();
+  is('and both open again', [$('folder').disabled, $('vprofile').disabled].join(), 'false,false');
+
+  $('use').value = 'default';
+  state = {...state, here: 'default'};
+  await $('use').onchange();
+  is('switching does what pai use does', sent.find(s => s.startsWith('PUT /api/profile ')), 'PUT /api/profile {"name":"default"}');
+  is('and says so', [$('use').value, $('msg').textContent].join(), 'default,Using default');
+  refuse = 'there is no profile "home"';
+  $('use').value = 'home';
+  await $('use').onchange();
+  is('a refused switch goes back', [$('use').value, $('msg').textContent].join(), 'default,' + refuse);
+  refuse = '';
+
+  state = {names: ['home', 'work'], here: 'work', tie: '/w/shop'};
+  await context.actions();
+  is('a tie disables the selector', [$('use').value, $('use').disabled].join(), 'work,true');
+  is('and names the folder', $('tie').textContent, 'The folder /w/shop is tied to work, so it cannot be switched here.');
+
+  const acts = () => $('clist').children;
+  is('actions are labelled', acts().map(lastLine).join('|'), 'shared  \u00b7  in /h|profile work  \u00b7  in /h');
+  const own = acts()[1], actionButton = label => own.children[2].children.find(b => b.textContent === label);
+  await click(own.children[0]);
+  is('run names the profile', sent.at(-2), 'POST /api/command/run?name=web&profile=work {}');
+  await click(actionButton('Edit'));
+  is('edit picks the action\'s profile', $('cprofile').value, 'work');
+  await $('cform').onsubmit({preventDefault() {}});
+  is('save keeps it there', sent.filter(s => s.startsWith('PUT /api/command ')).at(-1),
+    'PUT /api/command {"name":"web","command":"npm run work","dir":"","description":"","profile":"work"}');
+  await click(actionButton('Delete'));
+  is('delete asks, naming the profile', asked.at(-1), 'Delete the action web of profile work?');
+  is('delete names the profile', sent.at(-2), 'DELETE /api/command?name=web&profile=work');
+  saved[1].running = true;
+  await context.actions();
+  await click(acts()[1].children[0]);
+  is('stop names the profile', sent.at(-2), 'POST /api/command/stop?name=web&profile=work');
+  saved[1].running = false;
+  await click($('cnew'));
+  is('a new action is shared', $('cprofile').value, '');
+
+  // A chosen profile that has gone is not swapped for shared behind the owner's back.
+  $('vprofile').value = 'home';
+  state = {names: [], here: 'default', tie: ''};
+  await context.load();
+  is('the gone choice stays', [$('vprofile').value, $('vprofile').hidden, $('cprofile').hidden, $('profile').hidden].join(), 'home,false,true,true');
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e.stack); process.exit(1); });

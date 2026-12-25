@@ -47,7 +47,7 @@ pai rm --dir ~/work/shop DATABASE_URL    # only that one
 - `set` and `rm` without `--dir` or `--profile` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
 - pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
 - **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
-- The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded), or pick it with [Choose…](#picking-a-folder-on-the-page); leave it empty for a shared variable.
+- The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded), or pick it with [Choose…](#picking-a-folder-on-the-page); leave it empty for a shared variable. The page also has [profiles](#profiles-on-the-page).
 
 This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
 
@@ -84,7 +84,16 @@ pai profile rm work                           # names what will be lost, then as
 - `set`, `rm`, `cmd add` and `cmd rm` touch a profile only with `--profile`. A variable belongs to a folder or to a profile, not both.
 - `pai ls` lists every variable, a profile's with its name. When a profile applies, `ls`, `cmd ls` and `run` also write `profile: NAME` on stderr.
 - `pai shell` defines the names of every profile's actions. One typed where its profile does not apply says it is not set.
-- The page (`pai ui`) does not show profiles yet. It lists and changes shared and folder variables and shared actions. An action run from it still gets the variables of the profile that applies in its folder.
+
+### Profiles on the page
+
+Once you have made a profile, `pai ui` shows them. With none, the page has nothing about profiles.
+
+- The top of the page names the profile in effect for the folder `pai ui` was started in. Choosing another does what `pai use` does, in every terminal. Where a tied folder decides, the choice is closed and the page names the folder.
+- The variables list has every variable, a profile's labelled with its name. Show, Copy, Edit and Delete act on that one only.
+- When you add a variable or an action, pick **Shared** (the default) or a profile. A variable has a folder or a profile, not both.
+- The actions list has the shared ones and those of the profile in effect, each labelled. One still running stays listed after a switch, so you can stop it.
+- **Creating, removing and tying profiles stays on the command line** (`pai profile`).
 
 ## Actions and ports
 

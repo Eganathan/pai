@@ -49,7 +49,7 @@ func TestThePageListsEachVariableWithItsFolder(t *testing.T) {
 	do := asPage(s)
 	// "A1" sorts between "A" and "A@/..." as plain text; the list goes by name.
 	must(t, s.SetIn(b, "A", "secret-b"), s.Set(map[string]string{"A1": "secret-1", "A": "secret"}), s.SetIn(a, "A", "secret-a"))
-	want := []variable{{"A", ""}, {"A", a}, {"A", b}, {"A1", ""}}
+	want := []variable{{Name: "A"}, {Name: "A", Dir: a}, {Name: "A", Dir: b}, {Name: "A1"}}
 	if got := listed(t, do); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
@@ -110,7 +110,7 @@ func TestThePageKeepsOneNameApartByFolder(t *testing.T) {
 
 	// A deleted folder's variable is still listed, read and removed.
 	must(t, os.Remove(b))
-	if got := listed(t, do); !slices.Equal(got, []variable{{"V", b}}) {
+	if got := listed(t, do); !slices.Equal(got, []variable{{Name: "V", Dir: b}}) {
 		t.Fatal(got)
 	}
 	reads(b, "in-b")
@@ -155,7 +155,7 @@ func TestThePageHandlesAwkwardFolderNames(t *testing.T) {
 		if code, out := do("PUT", "/api/var", body("V", dir, "value of "+n)); code != http.StatusOK {
 			t.Fatal(n, code, out)
 		}
-		if got := listed(t, do); !slices.Equal(got, []variable{{"V", want}}) {
+		if got := listed(t, do); !slices.Equal(got, []variable{{Name: "V", Dir: want}}) {
 			t.Fatal(n, got)
 		}
 		code, out := do("GET", "/api/value"+query("V", want), "")
