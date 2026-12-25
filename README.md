@@ -30,6 +30,27 @@ Keel writes a variable's place as `env:NAME`. pai takes that too: `pai set env:T
 
 On a server the page is not on the internet, so its link needs one more step: `pai ui` prints the `ssh` line to run on your own computer first. Everything also works without the page, and `pai help NAME` explains each command.
 
+## Variables for one folder
+
+A variable is shared unless you give it a folder. A shared one reaches every program pai runs. A folder's one reaches only programs run for that folder, or for a folder inside it. If you never use `--dir`, nothing changes.
+
+```sh
+pai set --dir ~/work/shop DATABASE_URL   # the shop's own
+cd ~/work/shop && pai run -- ./migrate   # gets it, and the shared ones
+cd ~ && pai run -- ./migrate             # gets only the shared ones
+pai ls                                   # all names; a folder's shows its folder
+pai rm --dir ~/work/shop DATABASE_URL    # only that one
+```
+
+- `pai run`, `export` and `get` go by the folder you are in. An action goes by the folder it was saved with, or the one it runs in when it has none.
+- Where a name is in more than one place, the nearest folder wins, then its parents, then the shared one. A symlink to a folder counts as that folder.
+- `set` and `rm` without `--dir` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
+- pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
+- **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
+- The page (`pai ui`) shows and edits only shared variables for now.
+
+This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
+
 ## Actions and ports
 
 An action is a command or script saved under a name. On the page it is a button.
@@ -67,14 +88,14 @@ A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you
 
 ## The file
 
-`~/.config/pai/env` (or `PAI_FILE`), readable only by you. Each line is `NAME=value`, and the value is everything after the first `=`, taken literally. Don't `source` this file: use `pai export` or `pai run`, which quote correctly.
+`~/.config/pai/env` (or `PAI_FILE`), readable only by you. Each line is `NAME=value`, or `NAME@/absolute/folder=value` for a folder's variable, and the value is everything after the first `=`, taken literally. Don't `source` this file: use `pai export` or `pai run`, which quote correctly.
 
 It is **not encrypted**. Anything running as your user can read it.
 
 ## Backup
 
 ```sh
-pai backup ~/pai.backup          # variables and actions, in one encrypted file
+pai backup ~/pai.backup          # variables (folders' ones too) and actions, in one encrypted file
 pai restore ~/pai.backup         # shows the names it would add or replace, then asks
 ```
 

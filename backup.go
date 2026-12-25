@@ -101,7 +101,13 @@ func (b backup) compare(s Store) (added, changed []string, err error) {
 		return nil, nil, err
 	}
 	for _, n := range sortedKeys(b.Vars) {
-		if old, ok := vars[n]; !ok {
+		old, ok := vars[n]
+		for have, v := range vars {
+			if !ok && sameKey(have, n) { // the same folder, written another way
+				old, ok = v, true
+			}
+		}
+		if !ok {
 			added = append(added, n)
 		} else if old != b.Vars[n] {
 			changed = append(changed, n)
@@ -117,10 +123,15 @@ func (b backup) compare(s Store) (added, changed []string, err error) {
 	return added, changed, nil
 }
 
-// restore adds and replaces; what is only here stays.
+// restore adds and replaces; what is only here stays. A folder's variable is
+// restored even when this computer has no such folder yet.
 func (b backup) restore(s Store) error {
-	for n, v := range b.Vars {
-		if err := checkPair(n, v); err != nil {
+	for key, v := range b.Vars {
+		name, _, ok := splitKey(key)
+		if !ok {
+			name = key // refused below
+		}
+		if err := checkPair(name, v); err != nil {
 			return err
 		}
 	}
@@ -129,7 +140,7 @@ func (b backup) restore(s Store) error {
 			return err
 		}
 	}
-	if err := s.Set(b.Vars); err != nil {
+	if err := s.put(b.Vars); err != nil {
 		return err
 	}
 	return s.AddCommands(b.Commands)

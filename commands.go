@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Command is a shell line saved under a name, run in Dir with pai's variables.
+// Command is a shell line saved under a name, run in Dir with the variables that apply there.
 type Command struct {
 	Line string `json:"command"`
 	Dir  string `json:"dir"`
@@ -123,9 +123,18 @@ func (c Command) script() string {
 	return line
 }
 
-// environ is the current environment with pai's variables on top.
-func (s Store) environ() ([]string, error) {
-	vars, err := s.All()
+// folder is where an action runs: its saved folder, or the one pai is in.
+func (c Command) folder() string {
+	if c.Dir != "" {
+		return c.Dir
+	}
+	return currentDir()
+}
+
+// environ is the current environment with the variables that apply in dir on
+// top. What the shell passed down stays, unless one of those has its name.
+func (s Store) environ(dir string) ([]string, error) {
+	vars, err := s.For(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +199,7 @@ func (js *jobs) start(s Store, name string, values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	env, err := s.environ()
+	env, err := s.environ(c.folder())
 	if err != nil {
 		return err
 	}

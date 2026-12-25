@@ -9,22 +9,45 @@ import (
 // helps is what `pai help NAME` and `pai NAME --help` print.
 var helps = map[string]string{
 	"set": `pai set NAME
+pai set --dir FOLDER NAME
 
 Add or update a variable. The value is asked for and stays hidden, so it is not in your shell history.
 It can also be piped in:  pbpaste | pai set GITHUB_TOKEN
 
 NAME is letters, digits and _. Keel's way of writing it, env:NAME, works too.
-Give each use a name of its own to keep them apart: GITHUB_TOKEN_KEEL, GITHUB_TOKEN_WORK.`,
-	"ls":  "pai ls\n\nList the names of your variables. Values are never shown.",
-	"get": "pai get NAME\n\nPrint the value of one variable.",
-	"rm":  "pai rm NAME\n\nDelete one variable.",
+
+Without --dir the variable is shared: every program pai runs gets it.
+With --dir it belongs to FOLDER: only programs run for that folder, or for a folder inside it, get it.
+  pai set --dir . DATABASE_URL          this folder's own
+  pai set --dir ~/work GITHUB_TOKEN     for everything under ~/work
+Where a name is both, the nearest folder's value wins over a parent's, and any folder's over the shared one.
+--dir never touches the shared variable, and without it no folder's is touched.
+The folder must exist, and its path cannot have = in it.
+
+An action gets the variables of the folder it was saved with, or of the folder it runs in when it has none.`,
+	"ls": `pai ls
+
+List the names of your variables, in every folder. Values are never shown.
+A folder's variable has its folder beside it.`,
+	"get": `pai get NAME
+
+Print the value NAME has in the folder you are in: that folder's or a parent's, else the shared one.`,
+	"rm": `pai rm NAME
+pai rm --dir FOLDER NAME
+
+Delete the shared variable NAME, or with --dir only the one that belongs to FOLDER.
+--dir also works when the folder itself has been deleted; pai ls shows its path.`,
 	"run": `pai run -- COMMAND [ARGS]
 
-Run a command with all your variables set.
-  pai run -- ./deploy.sh`,
+Run a command with your variables set: the shared ones, and those of the folder you are in and its parents.
+  pai run -- ./deploy.sh
+What your shell already has is passed on too; a variable that applies here replaces one of the same name.`,
 	"export": `eval "$(pai export)"
 
-Load all your variables into the shell you are in.`,
+Load your variables into the shell you are in: the shared ones, and those of this folder and its parents.
+A shell keeps what it exported until it is closed. Changing folders, or changing or deleting a variable,
+does not take it back, and pai does not remove what your shell already has. Use pai run for one command,
+or open a new shell to start clean.`,
 	"import": `pai import FILE
 pai import --aliasly [FILE]
 
@@ -32,7 +55,8 @@ The first copies the variables of a .env file. A name you have already gets the 
 The second copies aliases from aliasly: it shows them and asks first, and leaves aliasly's own file as it is.`,
 	"backup": `pai backup FILE [--force]
 
-Save your variables and actions in one encrypted file. It asks for a passphrase of at least 12 characters.
+Save your variables (folders' ones too) and actions in one encrypted file. It asks for a passphrase of
+at least 12 characters.
 Without the passphrase nobody can open the file, you included.
 --force replaces a FILE that exists.`,
 	"restore": `pai restore FILE

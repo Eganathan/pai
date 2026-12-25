@@ -19,6 +19,9 @@ var errNotFound = errors.New("not set")
 
 // Store is one file of NAME=value lines. A value is everything after the first
 // "=", taken literally: no quoting, no escapes, no expansion.
+//
+// A line NAME@/folder=value belongs to that folder. What is before the "=" is
+// the variable's key: NAME for a shared one, else NAME@/folder.
 type Store struct{ Path string }
 
 func defaultPath() (string, error) {
@@ -51,15 +54,23 @@ func (s Store) lines() ([]string, error) {
 	return strings.Split(text, "\n"), nil
 }
 
-func parseLine(line string) (name, value string, ok bool) {
-	name, value, ok = strings.Cut(strings.TrimSuffix(line, "\r"), "=")
-	if !ok || !nameRe.MatchString(name) {
+func parseLine(line string) (key, value string, ok bool) {
+	key, value, ok = strings.Cut(strings.TrimSuffix(line, "\r"), "=")
+	if _, _, valid := splitKey(key); !ok || !valid {
 		return "", "", false
 	}
-	return name, value, true
+	return key, value, true
 }
 
-// All returns every variable. A later line wins over an earlier one.
+// splitKey takes NAME or NAME@/folder apart; dir is "" for a shared variable.
+func splitKey(key string) (name, dir string, ok bool) {
+	name, dir, scoped := strings.Cut(key, "@")
+	ok = nameRe.MatchString(name) && (!scoped || filepath.IsAbs(dir) && !strings.ContainsAny(dir, "=\n\r\x00"))
+	return name, dir, ok
+}
+
+// All returns every variable in the file by its key. A later line wins over an
+// earlier one.
 func (s Store) All() (map[string]string, error) {
 	lines, err := s.lines()
 	if err != nil {
@@ -67,23 +78,139 @@ func (s Store) All() (map[string]string, error) {
 	}
 	vars := map[string]string{}
 	for _, l := range lines {
-		if n, v, ok := parseLine(l); ok {
-			vars[n] = v
+		if k, v, ok := parseLine(l); ok {
+			vars[k] = v
 		}
 	}
 	return vars, nil
 }
 
+// For returns the variables that apply in a folder, by name: the shared ones,
+// then those of the folder and of its parents, where the nearest folder wins.
+// With "" only the shared ones apply. Folders are compared as the files they
+// are, so a symlink to a folder is that folder.
+func (s Store) For(dir string) (map[string]string, error) {
+	lines, err := s.lines()
+	if err != nil {
+		return nil, err
+	}
+	var above []os.FileInfo // the folder, then each parent up to the root
+	if dir != "" {
+		for at := realPath(dir); ; at = filepath.Dir(at) {
+			info, _ := os.Stat(at)
+			above = append(above, info)
+			if at == filepath.Dir(at) {
+				break
+			}
+		}
+	}
+	vars, from := map[string]string{}, map[string]int{}
+	for _, l := range lines {
+		key, v, ok := parseLine(l)
+		if !ok {
+			continue
+		}
+		name, folder, _ := splitKey(key)
+		far := len(above) // shared is farther than any folder
+		if folder != "" {
+			info, err := os.Stat(folder)
+			if err != nil {
+				continue
+			}
+			far = slices.IndexFunc(above, func(a os.FileInfo) bool { return a != nil && os.SameFile(a, info) })
+			if far < 0 {
+				continue
+			}
+		}
+		if best, seen := from[name]; !seen || far <= best {
+			vars[name], from[name] = v, far
+		}
+	}
+	return vars, nil
+}
+
+// currentDir is the folder pai was called in, or "" when there is none left.
+func currentDir() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// realPath is a path in full with its symlinks followed, as far as it exists.
+// What has been deleted is kept as written.
+func realPath(path string) string {
+	if !filepath.IsAbs(path) {
+		here := currentDir()
+		if here == "" {
+			return path
+		}
+		// Not filepath.Join: ".." must be read after the symlink before it.
+		path = realPath(here) + string(filepath.Separator) + path
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	path = filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPath(parent), filepath.Base(path))
+}
+
+// folderKey is the key to save a folder's variable under. The folder must be there.
+func folderKey(dir, name string) (string, error) {
+	if dir == "" {
+		return "", errors.New("--dir needs a folder")
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", dir)
+	}
+	key := name + "@" + realPath(dir)
+	if _, _, ok := splitKey(key); !ok {
+		return "", fmt.Errorf("%q cannot have variables of its own: its path has = or a line break in it", realPath(dir))
+	}
+	return key, nil
+}
+
+// sameFolder says whether two paths are one folder, which may have been deleted.
+func sameFolder(a, b string) bool {
+	if realPath(a) == realPath(b) {
+		return true
+	}
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
+}
+
+// sameKey says whether two keys are one variable: equal, or one name in one
+// folder whose path is written two ways.
+func sameKey(a, b string) bool {
+	if a == b {
+		return true
+	}
+	an, ad, _ := splitKey(a)
+	bn, bd, _ := splitKey(b)
+	return an == bn && ad != "" && bd != "" && sameFolder(ad, bd)
+}
+
+// Names lists the shared variables.
 func (s Store) Names() ([]string, error) {
-	vars, err := s.All()
+	vars, err := s.For("")
 	if err != nil {
 		return nil, err
 	}
 	return sortedKeys(vars), nil
 }
 
-func (s Store) Get(name string) (string, error) {
-	vars, err := s.All()
+// Get is the value of a shared variable.
+func (s Store) Get(name string) (string, error) { return s.GetFor("", name) }
+
+// GetFor is the value a variable has in a folder.
+func (s Store) GetFor(dir, name string) (string, error) {
+	vars, err := s.For(dir)
 	if err != nil {
 		return "", err
 	}
@@ -113,48 +240,85 @@ func checkPair(name, value string) error {
 	return nil
 }
 
-// Set adds or replaces variables in one write.
+// Set adds or replaces shared variables in one write.
 func (s Store) Set(pairs map[string]string) error {
 	for n, v := range pairs {
 		if err := checkPair(n, v); err != nil {
 			return err
 		}
 	}
+	return s.put(pairs)
+}
+
+// SetIn adds or replaces a folder's variable.
+func (s Store) SetIn(dir, name, value string) error {
+	if err := checkPair(name, value); err != nil {
+		return err
+	}
+	key, err := folderKey(dir, name)
+	if err != nil {
+		return err
+	}
+	return s.put(map[string]string{key: value})
+}
+
+// put writes checked keys, each in place of the lines of that variable.
+func (s Store) put(pairs map[string]string) error {
 	return s.edit(func(lines []string) ([]string, error) {
+		keys := sortedKeys(pairs)
 		done := map[string]bool{}
 		var out []string
 		for _, l := range lines {
-			n, _, ok := parseLine(l)
-			v, changing := pairs[n]
-			if !ok || !changing {
+			k, _, ok := parseLine(l)
+			i := -1
+			if ok {
+				i = slices.IndexFunc(keys, func(want string) bool { return sameKey(k, want) })
+			}
+			if i < 0 {
 				out = append(out, l)
-			} else if !done[n] {
-				out = append(out, n+"="+v)
-				done[n] = true
+			} else if k = keys[i]; !done[k] {
+				out = append(out, k+"="+pairs[k])
+				done[k] = true
 			}
 		}
-		for _, n := range sortedKeys(pairs) {
-			if !done[n] {
-				out = append(out, n+"="+pairs[n])
+		for _, k := range keys {
+			if !done[k] {
+				out = append(out, k+"="+pairs[k])
 			}
 		}
 		return out, nil
 	})
 }
 
+// Delete removes a shared variable.
 func (s Store) Delete(name string) error {
+	return s.remove(name, func(key string) bool { return key == name && nameRe.MatchString(key) })
+}
+
+// DeleteIn removes a folder's variable, whether or not the folder is still there.
+func (s Store) DeleteIn(dir, name string) error {
+	if dir == "" {
+		return errors.New("--dir needs a folder")
+	}
+	return s.remove(name+" in "+realPath(dir), func(key string) bool {
+		n, folder, _ := splitKey(key)
+		return n == name && folder != "" && sameFolder(folder, dir)
+	})
+}
+
+func (s Store) remove(what string, goes func(key string) bool) error {
 	return s.edit(func(lines []string) ([]string, error) {
 		var out []string
 		found := false
 		for _, l := range lines {
-			if n, _, ok := parseLine(l); ok && n == name {
+			if k, _, ok := parseLine(l); ok && goes(k) {
 				found = true
 				continue
 			}
 			out = append(out, l)
 		}
 		if !found {
-			return nil, fmt.Errorf("%s: %w", name, errNotFound)
+			return nil, fmt.Errorf("%s: %w", what, errNotFound)
 		}
 		return out, nil
 	})
@@ -231,7 +395,7 @@ func parseDotenv(text string) (vars map[string]string, skipped int) {
 			continue
 		}
 		n, v, ok := parseLine(strings.TrimSpace(strings.TrimPrefix(l, "export ")))
-		if !ok {
+		if !ok || !nameRe.MatchString(n) {
 			skipped++
 			continue
 		}

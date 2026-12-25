@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -28,6 +30,8 @@ Variables, kept in one file:
   pai import FILE       copy variables in from a .env file
   pai backup FILE       save variables and actions in one encrypted file
   pai restore FILE      bring them back; shows the names and asks first
+A variable can belong to one folder: pai set --dir FOLDER NAME, and pai rm --dir FOLDER NAME.
+Only programs run for that folder, or inside it, get it.
 
 Actions, which are commands saved under a name (buttons in pai ui):
   pai cmd add NAME -- COMMAND   save one (runs in this folder, --dir FOLDER or --anywhere)
@@ -65,6 +69,11 @@ func run(args []string) error {
 	}
 	s := Store{path}
 	cmd, rest := args[0], args[1:]
+	// `set` and `rm` take --dir FOLDER to work on that folder's variable.
+	dir, inFolder := "", false
+	if (cmd == "set" || cmd == "rm") && len(rest) == 3 && rest[0] == "--dir" {
+		dir, inFolder, rest = rest[1], true, rest[2:]
+	}
 	if (cmd == "set" || cmd == "get" || cmd == "rm") && len(rest) == 1 {
 		name, err := plainName(rest[0])
 		if err != nil {
@@ -77,31 +86,44 @@ func run(args []string) error {
 		if !nameRe.MatchString(rest[0]) {
 			return checkPair(rest[0], "")
 		}
+		where := ""
+		if inFolder { // refuse a folder before asking for the value
+			if _, err := folderKey(dir, rest[0]); err != nil {
+				return err
+			}
+			where = " for " + realPath(dir)
+		}
 		value, err := readValue(rest[0])
 		if err != nil {
 			return err
 		}
-		if err := s.Set(map[string]string{rest[0]: value}); err != nil {
-			return err
+		if inFolder {
+			err = s.SetIn(dir, rest[0], value)
+		} else {
+			err = s.Set(map[string]string{rest[0]: value})
 		}
-		fmt.Fprintf(os.Stderr, "saved %s; in Keel, name it env:%s\n", rest[0], rest[0])
-	case cmd == "set":
-		return fmt.Errorf("usage: pai set NAME (the value is asked for, so it stays out of your shell history)")
-	case cmd == "ls" && len(rest) == 0:
-		names, err := s.Names()
 		if err != nil {
 			return err
 		}
-		for _, n := range names {
-			fmt.Println(n)
-		}
+		fmt.Fprintf(os.Stderr, "saved %s%s; in Keel, name it env:%s\n", rest[0], where, rest[0])
+	case cmd == "set":
+		return fmt.Errorf("usage: pai set [--dir FOLDER] NAME (the value is asked for, so it stays out of your shell history)")
+	case cmd == "ls" && len(rest) == 0:
+		return listNames(s)
 	case cmd == "get" && len(rest) == 1:
-		v, err := s.Get(rest[0])
+		v, err := s.GetFor(currentDir(), rest[0])
 		if err != nil {
 			return err
 		}
 		fmt.Println(v)
 	case cmd == "rm" && len(rest) == 1:
+		if inFolder {
+			if err := s.DeleteIn(dir, rest[0]); err != nil {
+				return err
+			}
+			fmt.Fprintln(os.Stderr, "deleted", rest[0], "from", realPath(dir))
+			break
+		}
 		if err := s.Delete(rest[0]); err != nil {
 			return err
 		}
@@ -115,7 +137,7 @@ func run(args []string) error {
 		}
 		return runWith(s, rest)
 	case cmd == "export" && len(rest) == 0:
-		vars, err := s.All()
+		vars, err := s.For(currentDir())
 		if err != nil {
 			return err
 		}
@@ -165,9 +187,32 @@ func shellQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }
 
+// listNames prints every variable in the file: a shared one by its name, a
+// folder's with the folder beside it.
+func listNames(s Store) error {
+	vars, err := s.All()
+	if err != nil {
+		return err
+	}
+	keys := sortedKeys(vars)
+	slices.SortFunc(keys, func(a, b string) int {
+		an, ad, _ := splitKey(a)
+		bn, bd, _ := splitKey(b)
+		return cmp.Or(strings.Compare(an, bn), strings.Compare(ad, bd))
+	})
+	for _, k := range keys {
+		if name, dir, _ := splitKey(k); dir == "" {
+			fmt.Println(name)
+		} else {
+			fmt.Printf("%s\t(%s)\n", name, dir)
+		}
+	}
+	return nil
+}
+
 // runWith replaces this process with the command; pai's values win.
 func runWith(s Store, argv []string) error {
-	env, err := s.environ()
+	env, err := s.environ(currentDir())
 	if err != nil {
 		return err
 	}

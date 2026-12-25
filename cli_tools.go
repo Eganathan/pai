@@ -101,7 +101,7 @@ func cmdDo(s Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	env, err := s.environ()
+	env, err := s.environ(c.folder())
 	if err != nil {
 		return err
 	}
