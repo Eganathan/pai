@@ -109,9 +109,9 @@ func (b backup) compare(s Store) (added, changed []string, err error) {
 	}
 	for _, n := range sortedKeys(b.Commands) {
 		if old, ok := commands[n]; !ok {
-			added = append(added, "command "+n)
+			added = append(added, "action "+n)
 		} else if old != b.Commands[n] {
-			changed = append(changed, "command "+n)
+			changed = append(changed, "action "+n)
 		}
 	}
 	return added, changed, nil
@@ -205,7 +205,7 @@ func cmdBackup(s Store, args []string) error {
 	if err := writeNew(files[0], data, force); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "saved %d variables and %d commands to %s, encrypted\n", len(vars), len(commands), files[0])
+	fmt.Fprintf(os.Stderr, "saved %d variables and %d actions to %s, encrypted\n", len(vars), len(commands), files[0])
 	return nil
 }
 

@@ -26,10 +26,10 @@ Variables, kept in one file:
   pai run -- COMMAND    run a command with the variables set
   eval "$(pai export)"  load them into this shell
   pai import FILE       copy variables in from a .env file
-  pai backup FILE       save variables and commands in one encrypted file
+  pai backup FILE       save variables and actions in one encrypted file
   pai restore FILE      bring them back; shows the names and asks first
 
-Saved commands:
+Actions, which are commands saved under a name (buttons in pai ui):
   pai cmd add NAME -- COMMAND   save one (runs in this folder, or --dir)
   pai cmd ls | rm NAME
   pai do NAME [ARGS]            run it

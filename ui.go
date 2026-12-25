@@ -109,7 +109,8 @@ func handler(s Store, token string, running *jobs) http.Handler {
 			}
 			list = append(list, item)
 		}
-		return map[string]any{"commands": list}, nil
+		here, err := os.Getwd() // where an action without a folder runs
+		return map[string]any{"commands": list, "here": here}, err
 	})
 	api("PUT /api/command", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var in struct {

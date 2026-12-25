@@ -33,6 +33,8 @@ button.bad{color:var(--bad)}
 .steps{white-space:pre-wrap}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #plist .who{flex-basis:200px}
 .port{flex:0 0 58px;font:700 17px ui-monospace,monospace;color:var(--accent)}
+.press{flex:0 1 auto;min-width:104px;max-width:100%;text-align:left;overflow-wrap:anywhere}.state{color:var(--ink)}#clist .who{flex-basis:200px}
+[hidden]{display:none!important}
 .acts{display:flex;gap:6px}
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
@@ -45,7 +47,7 @@ button:disabled{opacity:.5;cursor:default}
 <main>
 <h1><img src="/icon.svg" alt="" width="36" height="36">pai</h1>
 <p id="path"></p>
-<nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Commands</button><button type="button" data-tab="ports">Ports</button></nav>
+<nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Actions</button><button type="button" data-tab="ports">Ports</button></nav>
 <p id="msg" role="status"></p>
 <section id="vars">
 <form class="card" id="form" autocomplete="off">
@@ -58,11 +60,13 @@ button:disabled{opacity:.5;cursor:default}
 <div class="card" id="list"></div>
 </section>
 <section id="cmds" hidden>
-<form class="card" id="cform" autocomplete="off">
-<input id="cname" placeholder="name" aria-label="Command name" required spellcheck="false" autocapitalize="off">
-<textarea id="cline" rows="3" placeholder="command, e.g. npm run dev (one step per line)" aria-label="Command" required spellcheck="false" autocapitalize="off"></textarea>
-<input id="cdir" placeholder="folder (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
+<div class="bar"><button type="button" id="cnew">New action</button></div>
+<form class="card" id="cform" autocomplete="off" hidden>
+<input id="cname" placeholder="name, e.g. web" aria-label="Action name" required spellcheck="false" autocapitalize="off">
+<textarea id="cline" rows="3" placeholder="command or script, e.g. npm run dev (one step per line)" aria-label="Command or script" required spellcheck="false" autocapitalize="off"></textarea>
+<input id="cdir" placeholder="folder to run in (optional)" aria-label="Folder" spellcheck="false" autocapitalize="off">
 <button class="main">Save</button>
+<button type="button" id="ccancel">Cancel</button>
 </form>
 <div class="card" id="clist"></div>
 </section>
@@ -171,25 +175,43 @@ const post = (url, body) => api('POST', url, body);
 const q = n => '?name=' + encodeURIComponent(n);
 const opened = new Set();
 
-async function commands() {
-  const {commands: all} = await api('GET', '/api/commands');
+function editAction(c) {
+  $('cform').hidden = !c;
+  $('cnew').hidden = !!c;
+  if (!c) return;
+  $('cname').value = c.name;
+  $('cline').value = c.command;
+  $('cdir').value = c.dir;
+  scrollTo(0, 0);
+  $(c.name ? 'cline' : 'cname').focus();
+}
+const newAction = () => editAction({name: '', command: '', dir: ''});
+async function runAction(c) {
+  opened.add(c.name);
+  await post('/api/command/run' + q(c.name));
+  await actions();
+}
+async function actions() {
+  const {commands: all, here} = await api('GET', '/api/commands');
   const boxes = [];
   $('clist').replaceChildren(...all.map(c => {
     const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
-    who.append(el('div', 'n', c.name + (c.running ? ' · running' : c.status ? ' · ' + c.status : '')),
-      el('div', 'v steps', c.command + (c.dir ? '  in ' + c.dir : '')));
+    const press = c.running
+      ? button('\u25a0 Stop ' + c.name, async () => { await post('/api/command/stop' + q(c.name)); await actions(); }, 'press bad')
+      : button('\u25b6 ' + c.name, () => runAction(c), 'press main');
+    press.setAttribute('aria-label', (c.running ? 'Stop ' : 'Run ') + c.name);
+    who.append(el('div', 'v steps', c.command), el('div', 'v', 'in ' + (c.dir || here)));
+    if (c.running || c.status) who.append(el('div', 'v state', c.running ? 'running' : c.status));
     acts.append(
-      c.running
-        ? button('Stop', async () => { await post('/api/command/stop' + q(c.name)); await commands(); }, 'bad')
-        : button('Run', async () => { opened.add(c.name); await post('/api/command/run' + q(c.name)); say('Started ' + c.name); await commands(); }, 'main'),
-      button('Output', async () => { opened.has(c.name) ? opened.delete(c.name) : opened.add(c.name); await commands(); }),
-      button('Edit', () => { $('cname').value = c.name; $('cline').value = c.command; $('cdir').value = c.dir; scrollTo(0, 0); }),
+      button(opened.has(c.name) ? 'Hide output' : 'Output', async () => { opened.has(c.name) ? opened.delete(c.name) : opened.add(c.name); await actions(); }),
+      button('Edit', () => editAction(c)),
       button('Delete', async () => {
-        if (!confirm('Delete the command ' + c.name + '?')) return;
+        if (!confirm('Delete the action ' + c.name + '?' + (c.running ? ' It is running and will be stopped.' : ''))) return;
         await api('DELETE', '/api/command' + q(c.name));
-        await commands();
+        await actions();
+        say('Deleted ' + c.name);
       }, 'bad'));
-    row.append(who, acts);
+    row.append(press, who, acts);
     if (opened.has(c.name)) {
       const pre = el('pre', '', c.output || 'No output yet.');
       row.append(pre);
@@ -198,9 +220,9 @@ async function commands() {
     return row;
   }));
   boxes.forEach(p => p.scrollTop = p.scrollHeight);
-  if (!all.length) $('clist').textContent = 'Save a command above, then run it with one click.';
-  clearTimeout(commands.timer);
-  if (tab === 'cmds' && all.some(c => c.running)) commands.timer = setTimeout(() => commands().catch(fail), 1500);
+  if (!all.length) $('clist').textContent = 'An action is a button that runs a command or a script you save. Make your first one.';
+  clearTimeout(actions.timer);
+  if (tab === 'cmds' && all.some(c => c.running)) actions.timer = setTimeout(() => actions().catch(fail), 1500);
 }
 
 let found = [], self = 0;
@@ -255,19 +277,22 @@ function show(name) {
   for (const s of document.querySelectorAll('section')) s.hidden = s.id !== name;
   for (const b of document.querySelectorAll('nav button')) b.className = b.dataset.tab === name ? 'on' : '';
   say('');
-  if (name === 'cmds') commands().catch(fail);
+  if (name === 'cmds') actions().catch(fail);
   if (name === 'ports') ports().catch(fail);
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
 $('pfilter').oninput = drawPorts;
 $('refresh').onclick = () => ports().catch(fail);
+$('cnew').onclick = newAction;
+$('ccancel').onclick = () => editAction(null);
 $('cform').onsubmit = async e => {
   e.preventDefault();
   const name = $('cname').value.trim();
   try {
     await api('PUT', '/api/command', {name, command: $('cline').value, dir: $('cdir').value.trim()});
     $('cform').reset();
-    await commands();
+    editAction(null);
+    await actions();
     say('Saved ' + name);
   } catch (err) { fail(err); }
 };

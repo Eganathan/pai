@@ -4,7 +4,7 @@
 
 **The developer's bag: everyday tools in one small binary.**
 
-பை (pai) is Tamil for "bag". It keeps your environment variables in one file, from a terminal or a browser; it also shows and stops what is holding your ports, and runs your saved commands. No dependencies, macOS and Linux.
+பை (pai) is Tamil for "bag". It keeps your environment variables in one file, from a terminal or a browser; it also shows and stops what is holding your ports, and runs your actions: commands you save under a name. No dependencies, macOS and Linux.
 
 ## Install
 
@@ -30,7 +30,9 @@ Keel writes a variable's place as `env:NAME`. pai takes that too: `pai set env:T
 
 On a server, run `pai ui --no-open` there, forward the port with `ssh -L 4724:127.0.0.1:4724 user@server`, and open the printed link.
 
-## Commands and ports
+## Actions and ports
+
+An action is a command or script saved under a name. On the page it is a button.
 
 ```sh
 pai cmd add web -- npm run dev   # saved with this folder
@@ -40,7 +42,7 @@ pai ports                        # what is listening, and from which folder
 pai ports stop 3000              # says so if it did not go; then add --force
 ```
 
-`pai ui` does the same. Save a command once, then Run, Stop and read its output. Find a port by its number, program or folder, then open it or stop it. Commands started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
+`pai ui` does the same. Make an action once, then press it to run, stop it, and read its output. Find a port by its number, program or folder, then open it or stop it. Actions started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
 
 ## The file
 
@@ -51,7 +53,7 @@ It is **not encrypted**. Anything running as your user can read it.
 ## Backup
 
 ```sh
-pai backup ~/pai.backup          # variables and commands, in one encrypted file
+pai backup ~/pai.backup          # variables and actions, in one encrypted file
 pai restore ~/pai.backup         # shows the names it would add or replace, then asks
 ```
 
