@@ -33,6 +33,7 @@ const listing = url => {
   const names = q.get('hidden') === '1' ? ['.git', ...tree[path]] : tree[path];
   return {path, parent: path === '/' ? '' : path.replace(/\/[^/]*$/, '') || '/', folders: names, used: ['/w/shop']};
 };
+let hold; // when set, the next folder reply waits for it
 const context = {
   document: {getElementById: $, createElement: element, querySelectorAll: () => []},
   location: {hash: '#tok'}, window: {}, navigator: {clipboard: {writeText: async t => copied.push(t)}},
@@ -44,6 +45,7 @@ const context = {
       url.startsWith('/api/value') ? {value: 'v'} :
       url.startsWith('/api/folders') ? listing(url) :
       {name: 'A', dir: o.body && JSON.parse(o.body).dir ? '/w/shop' : ''};
+    if (url.startsWith('/api/folders') && hold) { const wait = hold; hold = null; await wait; }
     return {ok: !out.error, json: async () => out};
   },
 };
@@ -182,6 +184,19 @@ const press = async (row, label) => {
   await into('shop');
   await click($('fuse'));
   is('the action form is filled', [$('cdir').value, $('folder').value].join(), '/home/me/shop,nope');
+
+  // A slow reply that arrives after a newer one is dropped.
+  $('cdir').value = '';
+  await click($('cchoose'));
+  let release;
+  hold = new Promise(done => release = done);
+  const slow = $('flist').children.find(b => b.textContent === 'shop').onclick();
+  await click($('fup'));
+  release();
+  await slow;
+  await settle();
+  is('the newest request wins', $('fpath').textContent, '/home');
+  await click($('fcancel'));
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e.stack); process.exit(1); });

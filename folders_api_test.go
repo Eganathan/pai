@@ -135,6 +135,30 @@ func TestListingFoldersRefusesWhatItCannotList(t *testing.T) {
 	refused(locked+"/in", `"cannot open `+locked+`/in: permission denied"`)
 }
 
+// A folder found in the list must open by the path the page makes of its name.
+func TestListingFoldersTakesOddAndWrongPaths(t *testing.T) {
+	names := []string{"with space", "a&b=c", "100%", "#1", "q?x+y", "<b>", "தமிழ்", "..dots", "end ", strings.Repeat("long", 60)}
+	s, root := folders(t, names...)
+	got := browsed(t, s, root, "&hidden=1")
+	if len(got.Folders) != len(names) {
+		t.Fatal(got.Folders)
+	}
+	for _, n := range got.Folders {
+		if in := browsed(t, s, root+"/"+n); in.Path != root+"/"+n || in.Parent != root {
+			t.Errorf("%q: %+v", n, in)
+		}
+	}
+	for _, path := range []string{root + "/" + strings.Repeat("x", 5000), strings.Repeat("/x", 3000), root + "/a\x00b", " " + root} {
+		code, out := asPage(s)("GET", "/api/folders?path="+url.QueryEscape(path), "")
+		if code != http.StatusBadRequest || !strings.Contains(out, `"error"`) || strings.Contains(out, `"folders"`) {
+			t.Errorf("%.40q: %d %.200s", path, code, out)
+		}
+	}
+	if code, out := asPage(s)("POST", "/api/folders", ""); code != http.StatusMethodNotAllowed {
+		t.Error("POST:", code, out)
+	}
+}
+
 func TestTheKeelHintIsForSharedVariablesOnly(t *testing.T) {
 	bin := buildPai(t)
 	s, root := folders(t, "a")
