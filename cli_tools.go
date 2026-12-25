@@ -39,7 +39,7 @@ func cmdCommand(s Store, args []string) error {
 			}
 			fmt.Println()
 		}
-	case len(args) == 2 && args[0] == "rm":
+	case len(args) == 2 && args[0] == "rm" && args[1] != "--profile":
 		return s.DeleteCommand(args[1])
 	case len(args) == 4 && args[0] == "rm" && (args[1] == "--profile" || args[2] == "--profile"):
 		name, profile := args[1], args[3]

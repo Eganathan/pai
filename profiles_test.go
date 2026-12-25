@@ -564,4 +564,121 @@ func TestThePageStillShowsTheSharedSet(t *testing.T) {
 	if got := get("/api/commands"); strings.Contains(got, "mine") {
 		t.Error(got)
 	}
+	if got := get("/api/value?name=A@%2Bwork"); strings.Contains(got, "profiled") {
+		t.Error("the page read a profile's value by its key", got)
+	}
+}
+
+func TestCmdRmWithItsProfileNameLeftOutSaysHowItIsUsed(t *testing.T) {
+	testStore(t)
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{{"cmd", "rm", "--profile"}, {"cmd", "rm", "--profile", "work"}, {"cmd", "rm", "web", "--profile"}} {
+		refused(t, "usage: pai cmd", args...)
+	}
+}
+
+func TestOddProfileNamesAndValues(t *testing.T) {
+	s := testStore(t)
+	t.Chdir(t.TempDir())
+	runOK(t, "profile", "add", "work")
+	for _, name := range []string{"ünï", "a\nb", "a=b", "a@b", "+work"} {
+		refused(t, "not a profile name", "profile", "add", name)
+	}
+	if _, _, err := runTyped(t, "a\nB=2", "set", "--profile", "work", "A"); err == nil {
+		t.Error("took a value of two lines")
+	}
+	long := strings.Repeat("made-up ", 20_000) + "=@+end"
+	if _, _, err := runTyped(t, long, "set", "--profile", "work", "A"); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "use", "work")
+	value(t, s, "", "A", long)
+}
+
+func TestProfileLinesComeBackAndAreNotImported(t *testing.T) {
+	s := testStore(t)
+	base := t.TempDir()
+	t.Chdir(base)
+	from := filepath.Join(base, "old.env")
+	os.WriteFile(from, []byte("A=1\nB@+work=2\nexport C@+work=3\n"), 0o600)
+	if _, errs := runOK(t, "import", from); !strings.Contains(errs, "imported 1 (A); skipped 2") {
+		t.Error(errs)
+	}
+	// A line of a profile that is not there is kept, hidden until it is added.
+	os.WriteFile(s.Path, []byte("A=1\nA@+work=2\n"), 0o600)
+	if out, _ := runOK(t, "ls"); out != "A\n" {
+		t.Errorf("%q", out)
+	}
+	runOK(t, "profile", "add", "work")
+	if out, _ := runOK(t, "ls"); out != "A\nA\t(profile work)\n" {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestARemovedProfileComesBackFromABackup(t *testing.T) {
+	s, dir := profiled(t)
+	b, err := s.content()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runTyped(t, "y\n", "profile", "rm", "work"); err != nil {
+		t.Fatal(err)
+	}
+	_, b = sealed(t, b)
+	if err := b.restore(s); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.profiles()
+	if err != nil || p.Current != "" || p.Ties[dir] != "work" || p.Profiles["work"]["web"].Description != "d" {
+		t.Error(p, err)
+	}
+	value(t, s, dir, "A", "profiled")
+}
+
+// A hand-edited profiles.json with less in it than pai writes does not break.
+func TestAThinProfilesFileWorks(t *testing.T) {
+	s := testStore(t)
+	t.Chdir(t.TempDir())
+	for _, text := range []string{"null", "{}", `{"current":"gone"}`} {
+		os.WriteFile(s.profilesPath(), []byte(text), 0o600)
+		if out, _ := runOK(t, "profile"); out != "* default\n" {
+			t.Errorf("%s: %q", text, out)
+		}
+		if _, errs := runOK(t, "cmd", "ls"); errs != "" {
+			t.Errorf("%s: %q", text, errs)
+		}
+	}
+	os.WriteFile(s.profilesPath(), []byte(`{"current":"work","profiles":{"work":null}}`), 0o600)
+	runOK(t, "cmd", "add", "n", "--profile", "work", "--anywhere", "--", "true")
+	if out, errs := runOK(t, "cmd", "ls"); !strings.HasPrefix(out, "n\t") || errs != "profile: work\n" {
+		t.Errorf("%q %q", out, errs)
+	}
+}
+
+// The steps a person is given to try profiles, with what each should print.
+func TestTryingProfilesByHand(t *testing.T) {
+	testStore(t)
+	t.Chdir(t.TempDir())
+	step := func(typed, wantOut, wantErr string, args ...string) {
+		t.Helper()
+		out, errs, err := runTyped(t, typed, args...)
+		if err != nil || out != wantOut || errs != wantErr {
+			t.Errorf("%v: %q %q %v", args, out, errs, err)
+		}
+	}
+	step("", "", "added work; switch to it with: pai use work\n", "profile", "add", "work")
+	step("shared-made-up\n", "", "saved API_TOKEN; in Keel, name it env:API_TOKEN\n", "set", "API_TOKEN")
+	step("work-made-up\n", "", "saved API_TOKEN for profile work\n", "set", "--profile", "work", "API_TOKEN")
+	step("", "", "using work\n", "use", "work")
+	step("", "work-made-up\n", "", "get", "API_TOKEN")
+	step("", "API_TOKEN\nAPI_TOKEN\t(profile work)\n", "profile: work\n", "ls")
+	runOK(t, "profile", "tie", "default", ".")
+	step("", "shared-made-up\n", "", "get", "API_TOKEN")
+	runOK(t, "profile", "untie")
+	step("", "work-made-up\n", "", "get", "API_TOKEN")
+	_, errs, err := runTyped(t, "n\n", "profile", "rm", "work")
+	if err == nil || !strings.Contains(errs, "variables: API_TOKEN\n") {
+		t.Error(errs, err)
+	}
+	step("", "work-made-up\n", "", "get", "API_TOKEN")
 }

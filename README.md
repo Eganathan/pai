@@ -44,12 +44,20 @@ pai rm --dir ~/work/shop DATABASE_URL    # only that one
 
 - `pai run`, `export` and `get` go by the folder you are in. An action goes by the folder it was saved with, or the one it runs in when it has none.
 - Where a name is in more than one place, the nearest folder wins, then its parents, then the [profile](#profiles), then the shared one. A symlink to a folder counts as that folder.
-- `set` and `rm` without `--dir` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
+- `set` and `rm` without `--dir` or `--profile` touch only the shared variable, and with it only that folder's. `set` needs a folder that exists and has no `=` in its path. `rm --dir` also works after the folder is deleted.
 - pai adds to what your shell already has and never takes away. A variable that applies here replaces one of the same name.
 - **A shell keeps what it exported until it is closed.** After `eval "$(pai export)"`, moving to another folder does not take those variables away, so what you start from that shell still gets them. Use `pai run` when that matters.
 - The page (`pai ui`) shows a folder's variable with its folder, and its filter finds by name or folder. To add one there, fill in the folder field with the folder's full path (`~` is not expanded), or pick it with [Choose…](#picking-a-folder-on-the-page); leave it empty for a shared variable.
 
 This sorts out which program is handed what. It is not a lock: anything running as you can still read the whole file.
+
+### Picking a folder on the page
+
+Wherever the page asks for a folder, for a variable or for an action, **Choose…** beside the field picks it by clicking. Typing a path still works.
+
+- It starts at the folder already typed, else your home folder. The folders your variables, actions and profile ties already use are on top.
+- Click a folder to go into it, or **Up** to leave it. **Use this folder** fills the field.
+- A browser does not tell a page a folder's full path, so pai lists the folders itself, only for whoever has the page's link. It lists folder names, never files. It shows hidden folders only when you tick **Show hidden folders**.
 
 ## Profiles
 
@@ -77,14 +85,6 @@ pai profile rm work                           # names what will be lost, then as
 - `pai ls` lists every variable, a profile's with its name. When a profile applies, `ls`, `cmd ls` and `run` also write `profile: NAME` on stderr.
 - `pai shell` defines the names of every profile's actions. One typed where its profile does not apply says it is not set.
 - The page (`pai ui`) does not show profiles yet. It lists and changes shared and folder variables and shared actions. An action run from it still gets the variables of the profile that applies in its folder.
-
-### Picking a folder on the page
-
-Wherever the page asks for a folder, for a variable or for an action, **Choose…** beside the field picks it by clicking. Typing a path still works.
-
-- It starts at the folder already typed, else your home folder. The folders your variables and actions already use are on top.
-- Click a folder to go into it, or **Up** to leave it. **Use this folder** fills the field.
-- A browser does not tell a page a folder's full path, so pai lists the folders itself, only for whoever has the page's link. It lists folder names, never files. It shows hidden folders only when you tick **Show hidden folders**.
 
 ## Actions and ports
 
