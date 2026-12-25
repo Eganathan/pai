@@ -49,6 +49,9 @@ func cmdCommand(s Store, args []string) error {
 		if err := f.Parse(args[2:]); err != nil {
 			return err
 		}
+		if *description == "--" {
+			return errors.New("--description needs its text before the --")
+		}
 		words := f.Args()
 		if len(words) > 0 && words[0] == "--" {
 			words = words[1:]

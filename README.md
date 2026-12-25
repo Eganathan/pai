@@ -101,7 +101,7 @@ It is an instruction, not a lock: an agent that runs as you can still read the f
 
 ### The page, and ports
 
-`pai ui` does the same. Make an action once, then press it to run, stop it, and read its output. Find a port by its number, program or folder, then open it or stop it. Actions started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
+`pai ui` has actions and ports in the browser. Make an action once, then press it to run, stop it, and read its output. Find a port by its number, program or folder, then open it or stop it. Actions started from the page stop when `pai ui` stops. Whoever has the page's link can run commands as you, so don't share it.
 
 ### Parts that change
 

@@ -365,3 +365,45 @@ func TestImportKeepsDescriptions(t *testing.T) {
 		t.Error(said)
 	}
 }
+
+func TestShowWithAnAwkwardValue(t *testing.T) {
+	s := testStore(t)
+	s.AddCommands(map[string]Command{"hello": {Line: "echo hello {{who}}"}})
+	if got, want := printed(t, "show", "hello", "a b"), "PAI_ARG_who='a b'\necho hello \"${PAI_ARG_who}\"\n"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	// An empty value is a value, and a line break stays inside it.
+	for _, value := range []string{"", "l1\nl2", strings.Repeat("long ", 20000)} {
+		text := printed(t, "show", "hello", value)
+		out, err := exec.Command("sh", "-c", text).Output()
+		if err != nil || string(out) != "hello "+value+"\n" || strings.Contains(text, "{{who}}") {
+			t.Errorf("%.40q: %.40q %v from %.80q", value, out, err, text)
+		}
+	}
+}
+
+func TestCommandListRefusals(t *testing.T) {
+	s := testStore(t)
+	for _, args := range [][]string{
+		{"cmd", "ls", "--jsn"},
+		{"cmd", "ls", "--json", "extra"},
+		// With its text forgotten, --description would take the "--" as the text.
+		{"cmd", "add", "web", "--anywhere", "--description", "--", "npm", "run"},
+		{"cmd", "add", "web", "--anywhere", "--description"},
+		{"cmd", "add", "--description", "x", "web", "--", "ls"},
+	} {
+		if run(args) == nil {
+			t.Errorf("took %q", args)
+		}
+	}
+	if all, err := s.Commands(); err != nil || len(all) != 0 {
+		t.Error("saved", all, err)
+	}
+	// A file that cannot be read is an error, not an empty list.
+	os.WriteFile(s.commandsPath(), []byte("not json"), 0o600)
+	for _, args := range [][]string{{"cmd", "ls", "--json"}, {"show", "web"}} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "commands.json") {
+			t.Error(args, err)
+		}
+	}
+}
