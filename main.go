@@ -82,6 +82,8 @@ func run(args []string) error {
 		rest = []string{name}
 	}
 	switch {
+	case (cmd == "set" || cmd == "rm") && len(rest) == 1 && rest[0] == "--dir":
+		return fmt.Errorf("that is not how it is used:\n\n%s", helps[cmd])
 	case cmd == "set" && len(rest) == 1:
 		if !nameRe.MatchString(rest[0]) {
 			return checkPair(rest[0], "")

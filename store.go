@@ -152,12 +152,13 @@ func realPath(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
 	}
-	path = filepath.Clean(path)
-	parent := filepath.Dir(path)
-	if parent == path {
-		return path
+	// Not filepath.Dir: it would read ".." before the symlink in front of it.
+	trimmed := strings.TrimRight(path, string(filepath.Separator))
+	if trimmed == "" {
+		return filepath.Clean(path)
 	}
-	return filepath.Join(realPath(parent), filepath.Base(path))
+	parent, last := filepath.Split(trimmed)
+	return filepath.Join(realPath(parent), last)
 }
 
 // folderKey is the key to save a folder's variable under. The folder must be there.
