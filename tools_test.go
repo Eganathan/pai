@@ -20,7 +20,8 @@ func TestSavedCommandRunsWithVariablesAndStops(t *testing.T) {
 	if err := s.Set(map[string]string{"GREETING": "hello"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveCommand("say", Command{`echo "$GREETING"; sleep 30 & wait`, dir}); err != nil {
+	// The child starts before the output that says it is time to stop.
+	if err := s.SaveCommand("say", Command{`sleep 30 & echo "$GREETING"; wait`, dir}); err != nil {
 		t.Fatal(err)
 	}
 	if s.SaveCommand("bad name", Command{"ls", ""}) == nil || s.SaveCommand("x", Command{" ", ""}) == nil {
