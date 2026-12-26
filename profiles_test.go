@@ -716,6 +716,16 @@ func TestThePagesActionsFollowTheProfile(t *testing.T) {
 	ok(t, do, "POST", "/api/command/run?name=web&profile=work", "{}")
 	ok(t, do, "POST", "/api/command/run?name=only&profile=work", "{}")
 	is("only/work+", "web/+", "web/work+")
+	// What is said names the action and its profile, not what pai keeps it by.
+	for path, says := range map[string]string{
+		"run?name=web&profile=work":   "web of profile work is already running",
+		"stop?name=away&profile=home": "away of profile home has not been run",
+		"run?name=web":                `"web is already running"`,
+	} {
+		if _, out := do("POST", "/api/command/"+path, "{}"); !strings.Contains(out, says) {
+			t.Error(path, out)
+		}
+	}
 	ok(t, do, "POST", "/api/command/stop?name=web", "")
 	is("only/work+", "web/work+")
 

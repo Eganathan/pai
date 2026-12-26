@@ -90,7 +90,7 @@ pai profile rm work                           # names what will be lost, then as
 Once you have made a profile, `pai ui` shows them. With none, the page has nothing about profiles.
 
 - The top of the page names the profile in effect for the folder `pai ui` was started in. Choosing another does what `pai use` does, in every terminal. Where a tied folder decides, the choice is closed and the page names the folder.
-- The variables list has every variable, a profile's labelled with its name. Show, Copy, Edit and Delete act on that one only.
+- The variables list has every variable, a profile's labelled with its name, and its filter finds by that name too. Show, Copy, Edit and Delete act on that one only.
 - When you add a variable or an action, pick **Shared** (the default) or a profile. A variable has a folder or a profile, not both.
 - The actions list has the shared ones and those of the profile in effect, each labelled. One still running stays listed after a switch, so you can stop it.
 - **Creating, removing and tying profiles stays on the command line** (`pai profile`).

@@ -168,6 +168,15 @@ func jobKey(profile, name string) string {
 	return name + "@+" + profile
 }
 
+// keyName is a job key as a person reads it.
+func keyName(key string) string {
+	name, profile, profiled := strings.Cut(key, "@+")
+	if profiled {
+		return name + " of profile " + profile
+	}
+	return name
+}
+
 // commandByKey is the action a job key means, whichever profile is in use.
 func (s Store) commandByKey(key string) (Command, error) {
 	name, profile, profiled := strings.Cut(key, "@+")

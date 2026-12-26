@@ -270,7 +270,7 @@ func (js *jobs) start(s Store, name string, values map[string]string) error {
 	defer js.mu.Unlock()
 	if old := js.m[name]; old != nil {
 		if running, _, _ := old.state(); running {
-			return fmt.Errorf("%s is already running", name)
+			return fmt.Errorf("%s is already running", keyName(name))
 		}
 	}
 	j := &job{running: true, done: make(chan struct{}), saved: saved}
@@ -302,7 +302,7 @@ func (js *jobs) start(s Store, name string, values map[string]string) error {
 func (js *jobs) stop(name string) error {
 	j := js.get(name)
 	if j == nil {
-		return fmt.Errorf("%s has not been run: %w", name, errNotFound)
+		return fmt.Errorf("%s has not been run: %w", keyName(name), errNotFound)
 	}
 	if running, _, _ := j.state(); !running {
 		return nil

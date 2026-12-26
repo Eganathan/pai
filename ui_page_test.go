@@ -19,7 +19,15 @@ const element = () => ({
   replaceChildren(...c) { this.children = c; this.textContent = ''; },
   setAttribute() {}, focus() {}, reset() {}, showModal() { this.open = true; }, close() { this.open = false; },
 });
-const ids = {}, $ = id => ids[id] ??= element();
+// A select keeps only a value it offers, as a browser's does.
+const select = () => {
+  const e = element();
+  let chosen = '';
+  Object.defineProperty(e, 'value', {get: () => chosen, set: v => chosen = e.children.some(o => o.value === v) ? v : ''});
+  e.replaceChildren = (...c) => { e.children = c; chosen = c[0]?.value ?? ''; };
+  return e;
+};
+const ids = {use: select(), vprofile: select(), cprofile: select()}, $ = id => ids[id] ??= element();
 const list = [
   {name: 'A', dir: ''}, {name: 'A', dir: '/w/shop'}, {name: 'B', dir: '/w/blog'},
   {name: 'C', dir: ''}, {name: 'D', dir: '/w/end '},
@@ -292,6 +300,7 @@ const press = async (row, label) => {
   await $('cform').onsubmit({preventDefault() {}});
   is('save keeps it there', sent.filter(s => s.startsWith('PUT /api/command ')).at(-1),
     'PUT /api/command {"name":"web","command":"npm run work","dir":"","description":"","profile":"work"}');
+  is('and says where', $('msg').textContent, 'Saved web of profile work');
   await click(actionButton('Delete'));
   is('delete asks, naming the profile', asked.at(-1), 'Delete the action web of profile work?');
   is('delete names the profile', sent.at(-2), 'DELETE /api/command?name=web&profile=work');
@@ -302,6 +311,21 @@ const press = async (row, label) => {
   saved[1].running = false;
   await click($('cnew'));
   is('a new action is shared', $('cprofile').value, '');
+
+  // One still running after its profile was removed elsewhere keeps its profile
+  // in the form, so that saving it cannot write over the shared one.
+  state = {names: ['home'], here: 'default', tie: ''};
+  saved[1].running = true;
+  await context.actions();
+  await click(acts()[1].children[2].children.find(b => b.textContent === 'Edit'));
+  is('editing one of a removed profile', [$('cprofile').value, $('cprofile').hidden].join(), 'work,false');
+  await $('cform').onsubmit({preventDefault() {}});
+  is('saving it still names the profile', sent.filter(s => s.startsWith('PUT /api/command ')).at(-1).includes('"profile":"work"'), true);
+  await click($('cnew'));
+  is('a new action does not offer it again', choices('cprofile'), '=Shared,home=Profile: home');
+  saved[1].running = false;
+  state = {names: ['home', 'work'], here: 'work', tie: ''};
+  await context.load();
 
   // A chosen profile that has gone is not swapped for shared behind the owner's back.
   $('vprofile').value = 'home';
