@@ -84,7 +84,7 @@ func handler(s Store, token string, running *jobs) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy",
-			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-src "+toolsOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Write(page)
 	})
 	mux.HandleFunc("GET /icon.svg", func(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +114,9 @@ func handler(s Store, token string, running *jobs) http.Handler {
 	ok := map[string]bool{"ok": true}
 
 	api("GET /api/folders", s.browse)
+	api("GET /api/tools", s.savedTools)
+	api("PUT /api/tools", s.saveTools)
+	api("GET /api/tools/list", siteTools) // the one call that goes to the internet
 	api("GET /api/names", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		list, err := s.variables()
 		if err != nil {

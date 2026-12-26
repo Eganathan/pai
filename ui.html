@@ -42,6 +42,8 @@ h2{margin:0;font-size:18px;flex-basis:100%}#pfields{flex-basis:100%;display:grid
 #fdialog[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}#fdialog .bar{margin:0;align-items:center}#fpath{min-width:0}
 #fused,#flist{display:grid;gap:4px;overflow:auto}#fused{max-height:22vh}#flist{max-height:34vh}
 #ferr{margin:0;color:var(--bad)}#fdialog label{display:flex;gap:8px;align-items:center}#fhidden{margin:0;accent-color:var(--accent)}
+#tools p{margin:0 0 8px}#ttext{overflow-wrap:anywhere}#tfilter{width:100%;margin-bottom:12px}#tall{max-height:60vh;overflow:auto}#tname{align-self:center;min-width:0}
+#tframe iframe{display:block;width:100%;height:1000px;border:1px solid var(--line);border-radius:12px}
 .acts{display:flex;gap:6px}
 .acts button,.acts a{font-size:13px;padding:4px 9px}
 .acts a{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:8px}
@@ -55,7 +57,7 @@ button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}
 <h1><img src="/icon.svg" alt="" width="36" height="36">pai</h1>
 <p id="path"></p>
 <div class="bar" id="profile" hidden><label>Profile <select id="use"></select></label><span class="v" id="tie"></span></div>
-<nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Actions</button><button type="button" data-tab="ports">Ports</button></nav>
+<nav><button type="button" data-tab="vars">Variables</button><button type="button" data-tab="cmds">Actions</button><button type="button" data-tab="ports">Ports</button><button type="button" data-tab="tools">Tools</button></nav>
 <p id="msg" role="status"></p>
 <section id="vars">
 <form class="card" id="form" autocomplete="off">
@@ -92,6 +94,24 @@ button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}
 <section id="ports" hidden>
 <div class="bar"><input id="pfilter" placeholder="Filter by port, program or folder" aria-label="Filter ports"><button type="button" id="refresh">Refresh</button></div>
 <div class="card" id="plist"></div>
+</section>
+<section id="tools" hidden>
+<div class="card" id="tgate">
+<p id="ttext" role="status">The tools here are pages of tools.eknath.dev. Nothing is fetched from the internet until you press the button.</p>
+<button type="button" class="main" id="tgo">Contact tools.eknath.dev</button>
+</div>
+<div id="tview" hidden>
+<div class="bar"><button type="button" id="tback">Back to the list</button><span class="n" id="tname"></span></div>
+<div id="tframe"></div>
+</div>
+<div id="tlists">
+<p class="v">Favourites</p>
+<div class="card" id="tfavs"></div>
+<div id="tsearch" hidden>
+<input id="tfilter" placeholder="Search by title, id or description" aria-label="Search tools">
+<div class="card" id="tall"></div>
+</div>
+</div>
 </section>
 <dialog id="fdialog" aria-labelledby="ftitle">
 <h2 id="ftitle">Choose a folder</h2>
@@ -443,6 +463,117 @@ $('fuse').onclick = () => {
   sync();
 };
 
+// The Tools tab. No frame is made, and pai fetches nothing, before the button is pressed.
+const toolsOrigin = 'https://tools.eknath.dev'; // the only site ever framed
+const toolId = /^[a-z0-9-]+$/;
+let favs = [], catalogue = null, contacted = false, saving = false;
+async function tools() {
+  favs = (await api('GET', '/api/tools')).favourites;
+  drawTools();
+}
+async function contact() {
+  contacted = true;
+  $('tgo').disabled = true;
+  $('ttext').textContent = 'Contacting tools.eknath.dev\u2026';
+  drawTools();
+  try {
+    const out = await api('GET', '/api/tools/list');
+    catalogue = out.tools;
+    $('ttext').textContent = out.note;
+    $('tgo').hidden = true;
+    $('tgate').hidden = !out.note;
+  } catch (e) {
+    $('ttext').textContent = e.message;
+    $('tgo').textContent = 'Try contacting tools.eknath.dev again';
+  }
+  $('tgo').disabled = false;
+  drawTools();
+}
+async function keep(next, done) {
+  if (saving) return; // a second press would start from the old list
+  saving = true;
+  try {
+    favs = (await api('PUT', '/api/tools', {favourites: next})).favourites;
+    drawTools();
+    say(done);
+  } finally { saving = false; }
+}
+function move(i, by) {
+  const next = [...favs];
+  [next[i], next[i + by]] = [next[i + by], next[i]];
+  return keep(next, 'Moved ' + favs[i].title + (by < 0 ? ' up' : ' down'));
+}
+function toolRow(t, about, ...buttons) {
+  const row = el('div', 'row'), who = el('div', 'who'), acts = el('div', 'acts');
+  who.append(el('div', 'n', t.title));
+  if (about) who.append(el('div', '', about));
+  who.append(el('div', 'v', t.id));
+  acts.append(...buttons);
+  row.append(who, acts);
+  return row;
+}
+function useButton(t) {
+  const b = button('Use', () => useTool(t));
+  b.disabled = !contacted;
+  b.title = contacted ? '' : 'Press "Contact tools.eknath.dev" first';
+  b.setAttribute('aria-label', 'Use ' + t.title);
+  return b;
+}
+function drawTools() {
+  $('tfavs').replaceChildren(...favs.map((f, i) => {
+    const arrow = (text, by, label) => {
+      const b = button(text, () => move(i, by));
+      b.title = label;
+      b.setAttribute('aria-label', label + ': ' + f.title);
+      b.disabled = !favs[i + by];
+      return b;
+    };
+    const remove = button('Remove', async () => {
+      if (!confirm('Remove ' + f.title + ' from your favourites?')) return;
+      await keep(favs.filter(x => x.id !== f.id), 'Removed ' + f.title);
+    }, 'bad');
+    return toolRow(f, '', useButton(f), arrow('\u2191', -1, 'Move up'), arrow('\u2193', 1, 'Move down'), remove);
+  }));
+  if (!favs.length) $('tfavs').textContent = 'No favourites yet.';
+  $('tsearch').hidden = !catalogue;
+  if (!catalogue) return;
+  const words = $('tfilter').value.toLowerCase().split(/\s+/);
+  const shown = catalogue.filter(t => {
+    const all = [t.title, t.id, t.description].join(' ').toLowerCase();
+    return words.every(w => all.includes(w));
+  });
+  $('tall').replaceChildren(...shown.map(t => {
+    const kept = favs.some(f => f.id === t.id);
+    const add = button(kept ? 'Added' : 'Add', () => keep([...favs, {id: t.id, title: t.title}], 'Added ' + t.title));
+    add.disabled = kept;
+    return toolRow(t, t.description, useButton(t), add);
+  }));
+  if (!shown.length) $('tall').textContent = 'No tool matches.';
+}
+// Shows a tool in its edit view. The frame is given an address and nothing else:
+// no variable, no token, no message.
+function useTool(t) {
+  if (!contacted || !toolId.test(t.id)) return;
+  const frame = el('iframe');
+  frame.title = t.title;
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox');
+  frame.setAttribute('allow', 'clipboard-write');
+  frame.src = toolsOrigin + '/' + t.id + '/play/#mode=edit';
+  $('tframe').replaceChildren(frame);
+  $('tname').textContent = t.title;
+  $('tlists').hidden = true;
+  $('tview').hidden = false;
+  say('');
+  scrollTo(0, 0);
+}
+$('tgo').onclick = () => contact().catch(fail);
+$('tfilter').oninput = drawTools;
+$('tback').onclick = () => {
+  $('tframe').replaceChildren();
+  $('tview').hidden = true;
+  $('tlists').hidden = false;
+};
+
 let tab;
 function show(name) {
   tab = name;
@@ -452,6 +583,7 @@ function show(name) {
   if (name === 'vars') load().catch(fail);
   if (name === 'cmds') actions().catch(fail);
   if (name === 'ports') ports().catch(fail);
+  if (name === 'tools') tools().catch(fail);
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
 $('pfilter').oninput = drawPorts;

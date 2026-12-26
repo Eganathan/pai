@@ -4,7 +4,7 @@
 
 **The developer's bag: everyday tools in one small binary.**
 
-பை (pai) is Tamil for "bag". It keeps your environment variables in one file, from a terminal or a browser; it also shows and stops what is holding your ports, and runs your actions: commands you save under a name. No dependencies, macOS and Linux.
+பை (pai) is Tamil for "bag". It keeps your environment variables in one file, from a terminal or a browser; it also shows and stops what is holding your ports, and runs your actions: commands you save under a name. Its page can also show small web tools you pick, if you ask for them. No dependencies, macOS and Linux.
 
 ## Install
 
@@ -156,6 +156,17 @@ A new terminal then takes `gs` or `gc "fix the login"` on its own. pai tells you
 ### From aliasly
 
 `pai import --aliasly` reads aliasly's own file, or one you name. It shows what it would add, keeps yours where a name is taken, and asks. Descriptions come too: an action you already have with the same command and folder only gets the description, if it has none. aliasly's file is never changed. Actions run in `sh`, so an alias that needs zsh or bash features may need a small change. Don't load both tools' shell lines at once: the later one wins.
+
+## Tools on the page
+
+The **Tools** tab of `pai ui` is optional. It shows tools of [tools.eknath.dev](https://tools.eknath.dev), a public site, inside the page. Until you press its button, pai does not go to the internet for it.
+
+- Open the tab and press **Contact tools.eknath.dev**. It asks once each time the page is loaded.
+- pai then fetches the site's two lists, `/index.json` and `/search.json`. Search by title, id or description, **Add** the ones you want as favourites, and order them with the arrows.
+- **Use** shows a tool in its edit view, which is its inputs and result, loaded from tools.eknath.dev in a frame. **Back to the list** closes it.
+- The frame is sandboxed and cannot move the page elsewhere. The page may frame no other site, and pai sends the tool no variable, token or message. What you type or paste into a tool is handled by that site's code.
+- Favourites (id and title only) are in `tools.json` beside the env file. `pai backup` leaves them out.
+- If the site cannot be reached, the tab says so. Your favourites stay listed and the other tabs work.
 
 ## The file
 

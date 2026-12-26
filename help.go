@@ -154,7 +154,7 @@ Show what is listening on this computer, and from which folder it was started; s
 --force is for a program that did not stop when asked.`,
 	"ui": `pai ui [--port N] [--no-open]
 
-Variables, actions and ports in the browser. It is open to this computer only, with a new link at each start.
+Variables, actions, ports and tools in the browser. It is open to this computer only, with a new link at each start.
 A folder's variable shows its folder. To add one there, fill in the folder field with the folder's full path;
 leave it empty for a shared variable.
 Once you have a profile (pai help profile), the top of the page names the one in effect for the folder pai ui
@@ -167,6 +167,11 @@ Choose… beside a folder field, a variable's or an action's, picks the folder b
 already typed, else your home folder, with the folders pai already uses on top. Click into folders or go Up, then
 Use this folder. It lists folder names only, never files, and hidden folders only when you tick Show hidden folders.
 Typing a path still works.
+The Tools tab is optional. It shows tools of https://tools.eknath.dev inside the page: search them, keep favourites
+in order, and use each in its edit view. Nothing is fetched from the internet until you open the tab and press
+Contact tools.eknath.dev. pai then reads the site's list of tools, and a tool you use is loaded from that site in a
+closed-off frame. pai sends it no variable, token or message. Favourites are kept in tools.json beside your file
+(pai path); pai backup leaves them out.
 --port N    another port (default 4724; 0 takes any free one)
 --no-open   only print the link
 

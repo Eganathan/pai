@@ -17,7 +17,7 @@ const element = () => ({
   value: '', textContent: '', className: '', children: [], dataset: {},
   append(...c) { this.children.push(...c); },
   replaceChildren(...c) { this.children = c; this.textContent = ''; },
-  setAttribute() {}, focus() {}, reset() {}, showModal() { this.open = true; }, close() { this.open = false; },
+  attrs: {}, setAttribute(k, v) { this.attrs = {...this.attrs, [k]: v}; }, focus() {}, reset() {}, showModal() { this.open = true; }, close() { this.open = false; },
 });
 // A select keeps only a value it offers, as a browser's does.
 const select = () => {
@@ -45,15 +45,32 @@ const listing = url => {
 let hold; // when set, the next folder reply waits for it
 let state = {names: [], here: 'default', tie: ''}; // the profiles, as pai gives them
 let refuse = ''; // when set, switching the profile is refused with it
+let kept = [{id: 'qr', title: 'QR code'}, {id: 'json', title: 'JSON'}]; // the favourites
+let unreachable = ''; // when set, the list of tools cannot be fetched
+const site = [
+  {id: 'json', title: 'JSON', description: 'Format and check'},
+  {id: 'qr', title: 'QR code', description: 'Make a code from a link'},
+  {id: 'base64', title: 'Base64', description: ''},
+  {id: '../up', title: 'Bad', description: ''},
+];
+const frames = []; // every frame the page made
+const create = tag => {
+  const e = element();
+  if (tag === 'iframe') frames.push(e);
+  return e;
+};
 const context = {
-  document: {getElementById: $, createElement: element, querySelectorAll: () => []},
+  document: {getElementById: $, createElement: create, querySelectorAll: () => []},
   location: {hash: '#tok'}, window: {}, navigator: {clipboard: {writeText: async t => copied.push(t)}},
   scrollTo() {}, setTimeout, clearTimeout, URL,
   confirm: text => { asked.push(text); return true; },
   fetch: async (url, o) => {
     sent.push([o.method, url, o.body].filter(Boolean).join(' '));
     const given = o.body ? JSON.parse(o.body) : {};
-    const out = url === '/api/names' ? {vars: list, path: '/p', profiles: state} :
+    if (url === '/api/tools' && o.method === 'PUT') kept = given.favourites;
+    const out = url === '/api/tools' ? {favourites: kept} :
+      url === '/api/tools/list' ? (unreachable ? {error: unreachable} : {tools: site, note: ''}) :
+      url === '/api/names' ? {vars: list, path: '/p', profiles: state} :
       url === '/api/commands' ? {commands: saved, here: '/h', profiles: state} :
       url.startsWith('/api/value') ? {value: 'v'} :
       url.startsWith('/api/folders') ? listing(url) :
@@ -332,6 +349,72 @@ const press = async (row, label) => {
   state = {names: [], here: 'default', tie: ''};
   await context.load();
   is('the gone choice stays', [$('vprofile').value, $('vprofile').hidden, $('cprofile').hidden, $('profile').hidden].join(), 'home,false,true,true');
+
+  // The Tools tab. Before the button, the favourites come from this computer only.
+  const favRows = () => $('tfavs').children;
+  const found = () => $('tall').children;
+  const act = (row, label) => row.children[1].children.find(b => b.textContent === label);
+  const names = rows => rows.map(r => r.children[0].children[0].textContent).join();
+  const contacts = () => sent.filter(s => s === 'GET /api/tools/list').length;
+  context.show('tools');
+  await settle();
+  is('favourites before the button', names(favRows()), 'QR code,JSON');
+  is('nothing is fetched', contacts(), 0);
+  is('use is closed', act(favRows()[0], 'Use').disabled, true);
+  await click(act(favRows()[0], 'Use'));
+  is('and makes no frame', frames.length, 0);
+  is('no search yet', $('tsearch').hidden, true);
+
+  unreachable = 'cannot get the tools from tools.eknath.dev: no route';
+  await click($('tgo'));
+  is('a site out of reach is said', $('ttext').textContent, unreachable);
+  is('favourites stay', names(favRows()), 'QR code,JSON');
+  is('it can be tried again', [$('tgo').textContent, $('tgo').disabled, $('tsearch').hidden].join(), 'Try contacting tools.eknath.dev again,false,true');
+  unreachable = '';
+  await click($('tgo'));
+  is('the button goes away', [$('tgate').hidden, $('tsearch').hidden].join(), 'true,false');
+  is('all tools', names(found()), 'JSON,QR code,Base64,Bad');
+  for (const [typed, want] of [
+    ['base', 'Base64'], ['QR', 'QR code'], ['from a link', 'QR code'], ['check format', 'JSON'], [' json ', 'JSON'],
+  ]) {
+    $('tfilter').value = typed;
+    $('tfilter').oninput();
+    is('search ' + typed, names(found()), want);
+  }
+  $('tfilter').value = 'zzz';
+  $('tfilter').oninput();
+  is('no tool', $('tall').textContent, 'No tool matches.');
+  $('tfilter').value = '';
+  $('tfilter').oninput();
+  is('a favourite cannot be added twice', act(found()[0], 'Added').disabled, true);
+
+  await click(act(found()[2], 'Add'));
+  is('add saves id and title only', sent.at(-1),
+    'PUT /api/tools {"favourites":[{"id":"qr","title":"QR code"},{"id":"json","title":"JSON"},{"id":"base64","title":"Base64"}]}');
+  is('ends cannot go further', [act(favRows()[0], '\u2191').disabled, act(favRows()[2], '\u2193').disabled].join(), 'true,true');
+  await click(act(favRows()[2], '\u2191'));
+  is('up', names(favRows()), 'QR code,Base64,JSON');
+  await click(act(favRows()[0], '\u2193'));
+  is('down', names(favRows()), 'Base64,QR code,JSON');
+  await click(act(favRows()[1], 'Remove'));
+  is('remove asks', asked.at(-1), 'Remove QR code from your favourites?');
+  is('remove', names(favRows()), 'Base64,JSON');
+
+  is('no frame until one is used', frames.length, 0);
+  await click(act(favRows()[1], 'Use'));
+  is('the edit view', frames[0].src, 'https://tools.eknath.dev/json/play/#mode=edit');
+  is('sandboxed', frames[0].attrs.sandbox, 'allow-scripts allow-same-origin allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox');
+  is('may copy', frames[0].attrs.allow, 'clipboard-write');
+  is('it shows in place of the lists', [$('tframe').children.length, $('tview').hidden, $('tlists').hidden].join(), '1,false,true');
+  await click($('tback'));
+  is('back drops the frame', [$('tframe').children.length, $('tview').hidden, $('tlists').hidden].join(), '0,true,false');
+  await click(act(found()[3], 'Use'));
+  is('a bad id is never framed', frames.length, 1);
+
+  const before = contacts();
+  context.show('tools');
+  await settle();
+  is('asked once per page load', [contacts() - before, $('tgate').hidden].join(), '0,true');
 
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e.stack); process.exit(1); });
