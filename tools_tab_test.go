@@ -216,6 +216,31 @@ func TestFavouritesAreKeptInOrderBesideTheFile(t *testing.T) {
 	}
 }
 
+func TestFavouritesOnANewComputerAndOnesTooLarge(t *testing.T) {
+	// Nothing has been saved yet, so not even the folder of the env file is there.
+	s := Store{filepath.Join(t.TempDir(), "not", "made", "env")}
+	do := asPage(s)
+	want := `{"favourites":[{"id":"qr","title":"Two lines"}]}`
+	if code, out := do("PUT", "/api/tools", `{"favourites":[{"id":"qr","title":" Two\n lines "}]}`); code != http.StatusOK || strings.TrimSpace(out) != want {
+		t.Fatal(code, out)
+	}
+	huge := `{"favourites":[{"id":"big","title":"` + strings.Repeat("x", 2<<20) + `"}]}`
+	if code, out := do("PUT", "/api/tools", huge); code != http.StatusBadRequest || !strings.Contains(out, "too large") {
+		t.Fatal(code, out)
+	}
+	if _, out := do("GET", "/api/tools", ""); strings.TrimSpace(out) != want {
+		t.Fatal("a refused save changed the list", out)
+	}
+}
+
+func TestASiteWithNoToolsGivesAnEmptyList(t *testing.T) {
+	s, _ := folders(t)
+	fakeSite(t, lists(`{"tools":[]}`, `[]`))
+	if code, out := asPage(s)("GET", "/api/tools/list", ""); code != http.StatusOK || strings.TrimSpace(out) != `{"note":"","tools":[]}` {
+		t.Fatal(code, out)
+	}
+}
+
 func TestThePageMayFrameOnlyTheToolsSite(t *testing.T) {
 	s, _ := folders(t)
 	fakeSite(t, http.NotFound) // moving where the lists come from does not move what may be framed

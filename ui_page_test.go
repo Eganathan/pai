@@ -47,6 +47,7 @@ let state = {names: [], here: 'default', tie: ''}; // the profiles, as pai gives
 let refuse = ''; // when set, switching the profile is refused with it
 let kept = [{id: 'qr', title: 'QR code'}, {id: 'json', title: 'JSON'}]; // the favourites
 let unreachable = ''; // when set, the list of tools cannot be fetched
+let unsaved = ''; // when set, saving the favourites is refused with it
 const site = [
   {id: 'json', title: 'JSON', description: 'Format and check'},
   {id: 'qr', title: 'QR code', description: 'Make a code from a link'},
@@ -67,8 +68,9 @@ const context = {
   fetch: async (url, o) => {
     sent.push([o.method, url, o.body].filter(Boolean).join(' '));
     const given = o.body ? JSON.parse(o.body) : {};
-    if (url === '/api/tools' && o.method === 'PUT') kept = given.favourites;
-    const out = url === '/api/tools' ? {favourites: kept} :
+    const full = url === '/api/tools' && o.method === 'PUT' && unsaved;
+    if (url === '/api/tools' && o.method === 'PUT' && !full) kept = given.favourites;
+    const out = full ? {error: unsaved} : url === '/api/tools' ? {favourites: kept} :
       url === '/api/tools/list' ? (unreachable ? {error: unreachable} : {tools: site, note: ''}) :
       url === '/api/names' ? {vars: list, path: '/p', profiles: state} :
       url === '/api/commands' ? {commands: saved, here: '/h', profiles: state} :
@@ -399,6 +401,14 @@ const press = async (row, label) => {
   await click(act(favRows()[1], 'Remove'));
   is('remove asks', asked.at(-1), 'Remove QR code from your favourites?');
   is('remove', names(favRows()), 'Base64,JSON');
+  unsaved = 'tools.json: broken';
+  await click(act(favRows()[1], '\u2191'));
+  is('a refused save is said', $('msg').textContent, unsaved);
+  is('and the order stays', names(favRows()), 'Base64,JSON');
+  unsaved = '';
+  await click(act(favRows()[1], '\u2191'));
+  is('the next save still goes', names(favRows()), 'JSON,Base64');
+  await click(act(favRows()[1], '\u2191'));
 
   is('no frame until one is used', frames.length, 0);
   await click(act(favRows()[1], 'Use'));
